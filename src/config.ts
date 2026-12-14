@@ -14,6 +14,7 @@ export interface TaskbusConfig {
   checkpointLimit: number;
   maxBudgetSeconds: number;
   reminderEvery: number;
+  budgetsEnabled: boolean;
   thresholds: ConfidenceThreshold[];
 }
 
@@ -22,6 +23,7 @@ export const DEFAULT_CONFIG: TaskbusConfig = {
   checkpointLimit: 8,
   maxBudgetSeconds: 300,
   reminderEvery: 5,
+  budgetsEnabled: true,
   thresholds: [
     {
       id: "review",
@@ -43,7 +45,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 export function validateConfig(value: unknown): TaskbusConfig {
   if (!object(value)) throw new Error("Taskbus configuration must be an object");
-  const keys = ["decay", "checkpointLimit", "maxBudgetSeconds", "reminderEvery", "thresholds"];
+  const keys = ["decay", "checkpointLimit", "maxBudgetSeconds", "reminderEvery", "budgetsEnabled", "thresholds"];
   for (const key of Object.keys(value)) if (!keys.includes(key)) throw new Error(`Unknown configuration option: ${key}`);
   if (typeof value.decay !== "number" || !Number.isFinite(value.decay) || value.decay <= 0 || value.decay >= 1) {
     throw new Error("decay must be greater than 0 and less than 1");
@@ -56,6 +58,8 @@ export function validateConfig(value: unknown): TaskbusConfig {
   if (typeof maxBudgetSeconds !== "number" || !Number.isInteger(maxBudgetSeconds) || maxBudgetSeconds < 1 || maxBudgetSeconds > MAX_BUDGET_SECONDS) {
     throw new Error(`maxBudgetSeconds must be a positive integer (max ${MAX_BUDGET_SECONDS})`);
   }
+  const budgetsEnabled = Object.hasOwn(value, "budgetsEnabled") ? value.budgetsEnabled : true;
+  if (typeof budgetsEnabled !== "boolean") throw new Error("budgetsEnabled must be a boolean");
   if (!Array.isArray(value.thresholds)) throw new Error("thresholds must be an array");
   const ids = new Set<string>();
   const cutoffs = new Set<number>();
@@ -72,7 +76,7 @@ export function validateConfig(value: unknown): TaskbusConfig {
     if (threshold.color !== "warning" && threshold.color !== "error") throw new Error("Threshold color must be warning or error");
     if (typeof threshold.prompt !== "string" || !threshold.prompt.trim()) throw new Error("Threshold prompt must contain text");
   }
-  const config = structuredClone({ ...value, maxBudgetSeconds }) as unknown as TaskbusConfig;
+  const config = structuredClone({ ...value, maxBudgetSeconds, budgetsEnabled }) as unknown as TaskbusConfig;
   config.thresholds.sort((a, b) => b.below - a.below);
   return config;
 }

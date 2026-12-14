@@ -193,7 +193,11 @@ function validateWorkEligibility(state: State, checkpoint: Checkpoint, requireBu
 function addCheckpoint(state: State, task: LeafTask, spec: string | CheckpointSpec, semantics: JournalSemantics, effort = 0, sourceId?: string): Checkpoint {
   const { title, budgetSeconds, dependencies } = typeof spec === "string" ? { title: spec, budgetSeconds: undefined, dependencies: undefined } : spec;
   const max = semantics >= 5 ? state.config.maxBudgetSeconds : MAX_BUDGET_SECONDS;
-  const budget = semantics >= 3 || budgetSeconds !== undefined ? validateBudgetSeconds(budgetSeconds, max) : undefined;
+  const budgetsOff = state.config.budgetsEnabled === false;
+  // Budgets are mandatory for current sessions unless the session disabled time budgets.
+  const budget = semantics >= 3 || budgetSeconds !== undefined
+    ? (budgetSeconds === undefined && budgetsOff ? undefined : validateBudgetSeconds(budgetSeconds, max))
+    : undefined;
   const id = `CP-${state.nextCheckpoint++}`;
   const checkpoint: Checkpoint = { id, taskId: task.id, title: text(title, "Checkpoint title"), status: "pending", effort, reminders: {}, ...(budget === undefined ? {} : { budgetSeconds: budget }), ...(dependencies === undefined ? {} : { dependencies: structuredClone(dependencies) }), ...(sourceId ? { sourceId } : {}) };
   state.checkpoints[id] = checkpoint;
@@ -444,7 +448,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       const checkpoint = getCheckpoint(state, event.id);
       if (checkpoint.status !== "pending" && checkpoint.status !== "timed_out") throw new Error("Select an unfinished or timed-out checkpoint");
       if (checkpoint.forcedCountdown || isDue(checkpoint, now)) throw new Error("Settle the previous countdown first");
-      if (semantics >= 4 && checkpoint.budgetSeconds === undefined) throw new Error(missingBudgetMessage(checkpoint.id));
+      if (semantics >= 4 && checkpoint.budgetSeconds === undefined && state.config.budgetsEnabled !== false) throw new Error(missingBudgetMessage(checkpoint.id));
       checkpoint.forcedCountdown = { deadline: now + validateBudgetSeconds(event.seconds) * 1000, fromTimeout: checkpoint.status === "timed_out" };
       checkpoint.status = "pending";
       startTiming(checkpoint, now);
@@ -786,7 +790,7 @@ export function executionBlockers(state: State, id: string, requireBudget = true
   const checkpoint = state.checkpoints[id];
   if (checkpoint?.status === "done") reasons.push(`${id} is done; reopen before work`);
   if (checkpoint?.status === "timed_out") reasons.push(`${id} is timed out; use task_manage budget_extend or a user-forced countdown`);
-  if (requireBudget && checkpoint && (checkpoint.status === "pending" || checkpoint.status === "timed_out") && checkpoint.budgetSeconds === undefined) reasons.push(missingBudgetMessage(id));
+  if (requireBudget && state.config.budgetsEnabled !== false && checkpoint && (checkpoint.status === "pending" || checkpoint.status === "timed_out") && checkpoint.budgetSeconds === undefined) reasons.push(missingBudgetMessage(id));
   for (const key of [id, ...ancestors(state, id)]) {
     if (getNode(state, key).dirtyReasons?.length) reasons.push(`${key} is dirty; refresh required`);
     for (const edge of getNode(state, key).dependencies ?? []) {

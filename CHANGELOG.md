@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+New `budgetsEnabled` configuration option (default `true`). Setting it to `false` runs the session without time pressure: checkpoint budgets become optional, no countdowns or timeouts are scheduled, and work admission no longer requires a budget. User-forced countdowns still work as an on-demand timebox.
+
 ## [0.1.4]
 
 Checkpoint rows show used time against the full allocation. Task and page totals use actual elapsed time for completed checkpoints. Timers pause whenever the agent loop stops. The agent can request more time after a timeout using `budget_extend`; adding `t` seconds multiplies the checkpoint’s confidence by `0.6^(t/900)`.

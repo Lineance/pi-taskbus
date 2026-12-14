@@ -39,3 +39,12 @@ test("configuration validates decay, thresholds and prompts", () => {
   assert.equal(confidenceColor(0.2, DEFAULT_CONFIG), "error");
   assert.equal(renderPrompt("{checkpointId} {confidence} {unknown}", { checkpointId: "CP-1", confidence: "50%" }), "CP-1 50% {unknown}");
 });
+
+test("budgetsEnabled defaults to true, merges as scalar and rejects non-boolean values", () => {
+  assert.equal(DEFAULT_CONFIG.budgetsEnabled, true);
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { budgetsEnabled: false }).budgetsEnabled, false);
+  assert.equal(mergeConfig(mergeConfig(DEFAULT_CONFIG, { budgetsEnabled: false }), { decay: 0.9 }).budgetsEnabled, false);
+  for (const budgetsEnabled of [0, 1, "off", null]) {
+    assert.throws(() => mergeConfig(DEFAULT_CONFIG, { budgetsEnabled }), /budgetsEnabled/);
+  }
+});

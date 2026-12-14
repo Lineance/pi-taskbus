@@ -3,6 +3,7 @@
   "checkpointLimit": 8,
   "maxBudgetSeconds": 300,
   "reminderEvery": 5,
+  "budgetsEnabled": true,
   "thresholds": [
     {
       "id": "review",

@@ -81,6 +81,8 @@ Taskbus merges defaults, `<Pi agent dir>/taskbus.json` (usually `~/.pi/agent/tas
 { "maxBudgetSeconds": 600 }
 ```
 
+Set `"budgetsEnabled": false` to run a session without time pressure: checkpoint budgets become optional, no countdowns or timeouts are scheduled, and work admission no longer requires a budget. User-forced countdowns still work as an on-demand timebox.
+
 See [`taskbus.example.json`](../taskbus.example.json) for all settings and reminder templates.
 
 ## Recovery and local development

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CONFIG } from "../src/config.ts";
+import { DEFAULT_CONFIG, mergeConfig } from "../src/config.ts";
 import { TaskStore, assertUnlocked, confidence, metrics, validateTarget, type Envelope, type Event } from "../src/model.ts";
 
 function setup() {
@@ -144,4 +144,31 @@ test("empty leaf awaits checkpoint planning", () => {
   store.commit({ type: "task_created", pageId: "P-1", title: "待规划", checkpoints: [] });
   assert.equal(metrics(store.state, "T-2").progress, 0);
   assert.throws(() => validateTarget(store.state, "T-2", "CP-1"));
+});
+
+test("disabling time budgets makes checkpoint budgets optional and drops the work gate", () => {
+  const log: Envelope[] = [];
+  const config = mergeConfig(DEFAULT_CONFIG, { budgetsEnabled: false });
+  const store = new TaskStore(config, (entry) => log.push(structuredClone(entry)));
+  store.commit({ type: "initialized", config });
+  store.commit({ type: "task_created", pageId: "P-1", title: "无预算项目", checkpoints: [{ title: "自由 A" }, { title: "自由 B", budgetSeconds: 60 }] });
+  assert.equal(store.state.checkpoints["CP-1"].budgetSeconds, undefined);
+  assert.equal(store.state.checkpoints["CP-2"].budgetSeconds, 60);
+  // Work admission passes without a budget.
+  validateTarget(store.state, "T-1", "CP-1");
+  // A forced countdown still works without a stored budget.
+  store.commit({ type: "forced_countdown_started", id: "CP-1", seconds: 30 });
+  assert.equal(store.state.checkpoints["CP-1"].forcedCountdown?.deadline !== undefined, true);
+  store.commit({ type: "forced_countdown_cancelled", id: "CP-1" });
+  // Split parts inherit the optional-budget rule.
+  store.commit({ type: "checkpoint_split", id: "CP-1", parts: [{ title: "拆分一" }, { title: "拆分二" }] });
+  assert.equal(store.state.checkpoints["CP-3"].budgetSeconds, undefined);
+  // Replay keeps the optional-budget semantics through the stored config.
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  assert.equal(restored.state.checkpoints["CP-3"].budgetSeconds, undefined);
+  assert.throws(() => {
+    const strict = new TaskStore(DEFAULT_CONFIG, () => {});
+    strict.commit({ type: "initialized", config: DEFAULT_CONFIG });
+    strict.commit({ type: "task_created", pageId: "P-1", title: "严格项目", checkpoints: [{ title: "缺少预算" }] });
+  }, /budgetSeconds/);
 });
