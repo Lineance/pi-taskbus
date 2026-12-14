@@ -42,7 +42,7 @@ Each checkpoint row shows `used / allocated`, including any extensions in the al
 
 `task_manage` plans and updates work. A top-level task requires `pageId`; child tasks inherit their parent’s page. The agent can inspect the tools and their schemas with `task_manage`’s `tools` action.
 
-Every executed work call is recorded in the session journal with a short argument summary (`calls(taskId?,checkpointId?,limit?)` returns the attributed call log) and, for mutating tools, the touched file paths (`changes(taskId?,checkpointId?)` groups them per checkpoint). Completing a checkpoint also reports its change set alongside the result.
+Every executed work call is recorded in the session journal with a short argument summary and, for mutating tools, the touched file paths. Completing a checkpoint reports its change set alongside the result; the full tree's details view lists each node's changed files under `Changes:`.
 
 Example `task_manage` call:
 
@@ -89,7 +89,7 @@ A call satisfies a rule when the tool matches, the call's argument summary conta
 
 | Purpose | `task_manage` actions |
 | --- | --- |
-| Inspect | `pages`, `available(pageId?, taskId?, includeBlocked?)`, `list(taskId?, pageId?)`, `history(id?, limit?)`, `calls(taskId?, checkpointId?, limit?)`, `changes(taskId?, checkpointId?)`, `tools(query?)` |
+| Inspect | `pages`, `available(pageId?, taskId?, includeBlocked?)`, `list(taskId?, pageId?)`, `history(id?, limit?)`, `tools(query?)` |
 | Plan | `page_create(title)`, `task_create(title, checkpoints, pageId?, parentId?, dependencies?)`, `checkpoint_add(taskId, title, budgetSeconds, dependencies?)`, `rename(id, title)` |
 | Backfill a budget | `budget_set(checkpointId, budgetSeconds)` |
 | Request time after a timeout | `budget_extend(checkpointId, budgetSeconds)` |

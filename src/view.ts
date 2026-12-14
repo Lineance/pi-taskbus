@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { confidenceColor } from "./config.ts";
-import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointTimes, describeRequirement, metrics, nodeState, unmetRequirements, type Checkpoint, type NodeStatus, type State, type Envelope } from "./model.ts";
+import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointChanges, checkpointTimes, describeRequirement, metrics, nodeState, unmetRequirements, type Checkpoint, type NodeStatus, type State, type Envelope } from "./model.ts";
 
 export interface TreeRow { id: string; parentId?: string; depth: number; kind: "task" | "checkpoint"; expandable: boolean }
 export interface ViewState { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean; pageId?: string; pageViews?: Record<string, { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean }> }
@@ -372,6 +372,18 @@ export class TaskTreeComponent implements Component, Focusable {
         detailLines.push(`Requires ${edge.ownerId === id ? "own" : `inherited from ${edge.ownerId}`} ${edge.kind} ${edge.id} @ ${state.pageByTask[taskId]}: ${status.completion}${status.dirty ? ", dirty" : ""} · ${safeText(target.title)}`);
       }
       for (const blocker of dependency.blockers) detailLines.push(`Blocked: ${safeText(blocker)}`);
+      // Attributed file changes, straight from the journal for the selected node.
+      if (checkpoint) {
+        const change = checkpointChanges(this.source.history(), state, { checkpointId: id }).at(-1);
+        if (change?.files.length) {
+          const shown = change.files.slice(0, 4).join(", ");
+          detailLines.push(`Changes: ${safeText(shown)}${change.files.length > 4 ? ` (+${change.files.length - 4} more)` : ""}`);
+        }
+      } else {
+        const changes = checkpointChanges(this.source.history(), state, { taskId: id });
+        const files = new Set(changes.flatMap((change) => change.files));
+        if (files.size) detailLines.push(`Changes: ${files.size} file${files.size === 1 ? "" : "s"} across ${changes.length} checkpoint${changes.length === 1 ? "" : "s"}`);
+      }
       const requirements = checkpoint?.requirements ?? state.tasks[id]?.requirements;
       if (requirements?.length) {
         const history = this.source.history();
