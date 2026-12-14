@@ -96,13 +96,19 @@ export default function taskbus(pi: ExtensionAPI): void {
     return store;
   }
   /** Keep task_manage and task_run declared exactly when the session has taskbus enabled. */
+  /** Tools this extension removed while disabled; never inject into sessions that exclude taskbus tools. */
+  let releasedTools: string[] | undefined;
   function syncToolVisibility(): void {
     const names = ["task_manage", "task_run"];
-    const active = new Set(pi.getActiveTools());
-    if (names.every((name) => active.has(name) === isEnabled())) return;
-    const next = [...active].filter((name) => !names.includes(name));
-    if (isEnabled()) next.push(...names);
-    pi.setActiveTools(next);
+    if (isEnabled()) {
+      if (releasedTools?.length) pi.setActiveTools([...pi.getActiveTools(), ...releasedTools]);
+      releasedTools = undefined;
+      return;
+    }
+    const active = pi.getActiveTools();
+    if (names.every((name) => !active.includes(name))) return;
+    releasedTools = names.filter((name) => active.includes(name));
+    pi.setActiveTools(active.filter((name) => !names.includes(name)));
   }
   function refresh(ctx: ExtensionContext): void {
     changed?.();
@@ -127,7 +133,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   /** Last reported remaining share per checkpoint; memory-only, reset on session restore. */
   const reportedShares = new Map<string, number>();
   let callsSinceReport = 0;
-  function countdownReport(toolName: string, now: number): void {
+  function countdownReport(toolName: string, now: number, attributed: boolean): void {
     if (!store || failure || !isEnabled()) return;
     const setting = store.state.config.countdownReports;
     const timerNow = countdownNow(store.state, now);
@@ -135,6 +141,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     if (!running.length) return;
     if (typeof setting === "number") {
       // Interval mode: summarize every N attributed calls with running countdowns.
+      if (!attributed) return;
       callsSinceReport++;
       if (callsSinceReport < setting) return;
       callsSinceReport = 0;
@@ -277,7 +284,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     if (!store || failure) return;
     if (!isEnabled()) return;
     // Pi delivers these after the turn's tool results, preserving tool-call message order.
-    countdownReport(event.toolName, now);
+    countdownReport(event.toolName, now, record !== undefined);
   });
   pi.on("before_agent_start", (event) => {
     if (!isEnabled()) return;
