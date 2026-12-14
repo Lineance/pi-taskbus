@@ -7,7 +7,7 @@ import { serializePageTree } from "../src/serialize.ts";
 function setup(verify?: Requirement | Requirement[], checkpoints: CheckpointSpec[] = [{ title: "a", budgetSeconds: 120 }, { title: "b", budgetSeconds: 120 }]) {
   const log: Envelope[] = [];
   const store = new TaskStore(DEFAULT_CONFIG, (entry) => log.push(structuredClone(entry)));
-  store.commit({ type: "task_created", pageId: "P-1", title: "T", ...(verify !== undefined ? { verify } : {}), checkpoints });
+  store.commit({ type: "task_created", pageId: "P-1", title: "T", ...(verify !== undefined ? { requirements: verify } : {}), checkpoints });
   return { store, log };
 }
 function call(store: TaskStore, tool: string, detail: string, isError = false, checkpointId = "CP-2", files?: string[], taskId = "T-1") {
@@ -39,7 +39,7 @@ test("minCalls counts attributed calls per requirement", () => {
 });
 
 test("checkpoint-level verify gates that checkpoint alone", () => {
-  const { store } = setup(undefined, [{ title: "a", budgetSeconds: 120, verify: { tool: "edit", minCalls: 1 } }, { title: "b", budgetSeconds: 120 }]);
+  const { store } = setup(undefined, [{ title: "a", budgetSeconds: 120, requirements: { tool: "edit", minCalls: 1 } }, { title: "b", budgetSeconds: 120 }]);
   assert.throws(() => store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "x" }), /CP-1 requirements unmet/);
   call(store, "edit", '{"path":"a.ts"}', false, "CP-1", ["a.ts"]);
   store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "x" });
@@ -55,7 +55,7 @@ test("the unverified-completion notice appears only once the session uses requir
   const last = store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "y" });
   assert.equal(last.notices.some((notice) => /machine-checked/.test(notice)), false);
   // Once requirements exist anywhere, completing an unverified task gets the nudge.
-  store.commit({ type: "task_created", pageId: "P-1", title: "验证任务", verify: { tool: "bash", contains: "lint" }, checkpoints: [{ title: "跑 lint", budgetSeconds: 60 }] });
+  store.commit({ type: "task_created", pageId: "P-1", title: "验证任务", requirements: { tool: "bash", contains: "lint" }, checkpoints: [{ title: "跑 lint", budgetSeconds: 60 }] });
   store.commit({ type: "checkpoint_reopened", id: "CP-1", reason: "复查" });
   const after = store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "复查完" });
   assert.ok(after.notices.some((notice) => /T-1 completed without machine-checked evidence/.test(notice)));
@@ -76,11 +76,11 @@ test("after task_split the branch task's verify binds the whole subtree", () => 
 });
 
 test("checkpoint splits drop uncarried verify rules with a notice", () => {
-  const { store } = setup(undefined, [{ title: "a", budgetSeconds: 120, verify: { tool: "bash", contains: "lint" } }, { title: "b", budgetSeconds: 120 }]);
+  const { store } = setup(undefined, [{ title: "a", budgetSeconds: 120, requirements: { tool: "bash", contains: "lint" } }, { title: "b", budgetSeconds: 120 }]);
   const result = store.commit({ type: "checkpoint_split", id: "CP-1", parts: [{ title: "p1", budgetSeconds: 60 }, { title: "p2", budgetSeconds: 60 }] });
-  assert.ok(result.notices.some((notice) => /verify rule was dropped/.test(notice)));
+  assert.ok(result.notices.some((notice) => /requirements were dropped/.test(notice)));
   const parts = result.ids.slice(1).map((id) => store.state.checkpoints[id]);
-  assert.equal(parts.every((part) => part.verify === undefined), true);
+  assert.equal(parts.every((part) => part.requirements === undefined), true);
 });
 
 test("requirement validation, messages and serialization", () => {
@@ -92,7 +92,7 @@ test("requirement validation, messages and serialization", () => {
   const { store, log } = setup([{ tool: "bash", contains: "npm test" }]);
   call(store, "bash", "npm test");
   const text = serializePageTree(store.state, "P-1", Date.now(), log);
-  assert.match(text, /\(verify 1\/1\)/);
+  assert.match(text, /\(requirements 1\/1\)/);
   const unmet = unmetRequirements(store.state, log, [{ tool: "bash", contains: "npm test" }, { tool: "read", minCalls: 2 }], { taskId: "T-1" });
   assert.deepEqual(unmet, ["read at least 2 calls (0/2 matched calls)"]);
 });

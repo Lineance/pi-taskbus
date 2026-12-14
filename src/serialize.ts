@@ -17,9 +17,9 @@ function checkpointLine(state: State, checkpoint: Checkpoint, now: number, histo
   if (checkpoint.summary) parts.push(`— ${checkpoint.summary}`);
   const note = checkpoint.reason ?? checkpoint.review;
   if (note) parts.push(`(${note})`);
-  if (checkpoint.verify?.length) {
-    const met = checkpoint.verify.length - unmetRequirements(state, history, checkpoint.verify, { checkpointId: checkpoint.id }).length;
-    parts.push(`(verify ${met}/${checkpoint.verify.length})`);
+  if (checkpoint.requirements?.length) {
+    const met = checkpoint.requirements.length - unmetRequirements(state, history, checkpoint.requirements, { checkpointId: checkpoint.id }).length;
+    parts.push(`(requirements ${met}/${checkpoint.requirements.length})`);
   }
   return "  ".repeat(1) + parts.join(" ") + dependencyHint(checkpoint);
 }
@@ -49,12 +49,12 @@ export function serializePageTree(state: State, pageId: string, now = Date.now()
   const archivedCount = Object.values(state.checkpoints).filter((checkpoint) => checkpoint.status === "archived" && state.pageByTask[checkpoint.taskId] === pageId).length;
   if (archivedCount) lines.push(`(${archivedCount} archived checkpoint${archivedCount === 1 ? "" : "s"} hidden)`);
   // Task-level verify status rides on the task's own line.
-  const withVerify = rootIds.flatMap((rootId) => subtree(state, rootId)).filter((taskId) => state.tasks[taskId]?.verify?.length);
-  for (const taskId of withVerify) {
+  const withRequirements = rootIds.flatMap((rootId) => subtree(state, rootId)).filter((taskId) => state.tasks[taskId]?.requirements?.length);
+  for (const taskId of withRequirements) {
     const task = getTask(state, taskId);
-    const met = task.verify!.length - unmetRequirements(state, history, task.verify!, { taskId }).length;
+    const met = task.requirements!.length - unmetRequirements(state, history, task.requirements!, { taskId }).length;
     const rendered = lines.findIndex((line) => line.includes(`[${task.id}]`));
-    if (rendered !== -1) lines[rendered] = `${lines[rendered]} (verify ${met}/${task.verify!.length})`;
+    if (rendered !== -1) lines[rendered] = `${lines[rendered]} (requirements ${met}/${task.requirements!.length})`;
   }
   return lines.join("\n");
 }

@@ -28,7 +28,7 @@ const VerifySchema = Type.Object({
   expectSuccess: Type.Optional(Type.Boolean()),
 });
 const Verify = Type.Union([VerifySchema, Type.Array(VerifySchema, { maxItems: 10 })]);
-const checkpointFields = { title: string(), budgetSeconds: BudgetSchema, dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify) };
+const checkpointFields = { title: string(), budgetSeconds: BudgetSchema, dependencies: Type.Optional(Dependencies()), requirements: Type.Optional(Verify) };
 const CheckpointSchema = Type.Object(checkpointFields);
 const PartSchema = Type.Object({ ...checkpointFields, share: Type.Optional(Type.Number({ exclusiveMinimum: 0 })) });
 const ActionSchema = Type.Union([
@@ -37,21 +37,22 @@ const ActionSchema = Type.Union([
   Type.Object({ action: Type.Literal("pages") }),
   Type.Object({ action: Type.Literal("page_create"), title: string() }),
   Type.Object({ action: Type.Literal("history"), id: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }),
-  Type.Object({ action: Type.Literal("calls"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }),
-  Type.Object({ action: Type.Literal("changes"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()) }),
   Type.Object({ action: Type.Literal("tools"), query: Type.Optional(Type.String()) }),
-  Type.Object({ action: Type.Literal("task_create"), title: string(), parentId: Type.Optional(id()), pageId: Type.Optional(id()), dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify), checkpoints: Type.Array(CheckpointSchema, { maxItems: 100 }) }),
+  Type.Object({ action: Type.Literal("task_create"), title: string(), parentId: Type.Optional(id()), pageId: Type.Optional(id()), dependencies: Type.Optional(Dependencies()), requirements: Type.Optional(Verify), checkpoints: Type.Array(CheckpointSchema, { maxItems: 100 }) }),
   Type.Object({ action: Type.Literal("checkpoint_add"), taskId: id(), ...checkpointFields }),
   Type.Object({ action: Type.Literal("budget_set"), checkpointId: id(), budgetSeconds: BudgetSchema }),
   Type.Object({ action: Type.Literal("budget_extend"), checkpointId: id(), budgetSeconds: BudgetSchema }),
   Type.Object({ action: Type.Literal("ignore"), id: id(), ignored: Type.Boolean(), reason: string() }),
   Type.Object({ action: Type.Literal("dependencies"), id: id(), dependencies: Dependencies(), reason: string() }),
+  Type.Object({ action: Type.Literal("calls"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }),
+  Type.Object({ action: Type.Literal("changes"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()) }),
+  Type.Object({ action: Type.Literal("requirements"), id: id(), requirements: Verify, reason: string() }),
   Type.Object({ action: Type.Literal("refresh"), id: id(), summary: string(), dependencies: Type.Optional(Dependencies()), outcome: Type.Optional(Type.Union([Type.Literal("keep"), Type.Literal("reopen")])) }),
   Type.Object({ action: Type.Literal("rename"), id: id(), title: string() }),
   Type.Object({ action: Type.Literal("complete"), checkpointId: id(), summary: string() }),
   Type.Object({ action: Type.Literal("reopen"), checkpointId: id(), reason: string() }),
   Type.Object({ action: Type.Literal("checkpoint_split"), checkpointId: id(), parts: Type.Array(PartSchema, { minItems: 2, maxItems: 100 }) }),
-  Type.Object({ action: Type.Literal("task_split"), taskId: id(), groups: Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify) }), { minItems: 2, maxItems: 100 }) }),
+  Type.Object({ action: Type.Literal("task_split"), taskId: id(), groups: Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()), requirements: Type.Optional(Verify) }), { minItems: 2, maxItems: 100 }) }),
 ]);
 // Keep an object schema at the provider boundary, then validate each action before mutation.
 const ManagementSchema = Type.Object({
@@ -59,10 +60,10 @@ const ManagementSchema = Type.Object({
   taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), id: Type.Optional(id()), pageId: Type.Optional(id()),
   title: Type.Optional(string()), budgetSeconds: Type.Optional(BudgetSchema), parentId: Type.Optional(id()), query: Type.Optional(Type.String()),
   dependencies: Type.Optional(Dependencies()), ignored: Type.Optional(Type.Boolean()), includeBlocked: Type.Optional(Type.Boolean()),
+  requirements: Type.Optional(Verify),
   outcome: Type.Optional(Type.Union([Type.Literal("keep"), Type.Literal("reopen")])),
   checkpoints: Type.Optional(Type.Array(CheckpointSchema, { maxItems: 100 })),
   summary: Type.Optional(string()), reason: Type.Optional(string()),
-  verify: Type.Optional(Verify),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   parts: Type.Optional(Type.Array(PartSchema, { minItems: 2, maxItems: 100 })),
   groups: Type.Optional(Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()) }), { minItems: 2, maxItems: 100 })),
@@ -315,7 +316,7 @@ export default function taskbus(pi: ExtensionAPI): void {
         `Supply a budgetSeconds from 1 to ${current.state.config.maxBudgetSeconds} for each new checkpoint, split part, or legacy budget_set. Choose a smaller scope or split the work if it needs more time. The first admitted task_run starts the initial budget. Initial budget allocation leaves confidence unchanged. After timeout, budget_extend(checkpointId,budgetSeconds) allocates an additional 1–${current.state.config.maxBudgetSeconds}s and multiplies confidence by 0.6^(added seconds/900). Countdowns consume time during agent runs, including model requests and tool calls, and pause while idle. Users can also set a forced countdown with t / Alt+t. Prerequisites still apply.`,
       ]),
       "Complete checkpoints with a result summary. Confidence falls with counted work; act on split reminders.",
-      "verify rules {tool, contains?, minCalls?, expectSuccess?} gate completion on the attributed call log; if rejected, run the matching work via task_run. Declare verify only for objective acceptance commands or required reading.",
+      "Requirements {tool, contains?, minCalls?, expectSuccess?} gate completion on the attributed call log; set them at creation or with the requirements action; if rejected, run the matching work via task_run. Declare requirements only for objective acceptance commands or required reading.",
       "Submit task mutations and task_run in separate rounds and wait for returned IDs. Subagent delegations count once; nested calls inherit attribution automatically.",
       `Current summary: ${JSON.stringify(metrics(current.state))}.`,
       "</taskbus>",
@@ -324,7 +325,7 @@ export default function taskbus(pi: ExtensionAPI): void {
 
   pi.registerTool({
     name: "task_manage", label: "Taskbus Manage", parameters: ManagementSchema,
-    description: "Manage a paged task forest. Inspect: pages(), list(taskId?,pageId?), available(pageId?,taskId?,includeBlocked?), history(id?,limit?), calls(taskId?,checkpointId?,limit?) for the attributed call log, changes(taskId?,checkpointId?) for file changes per checkpoint, tools(query?). Mutate: page_create(title); task_create(title,pageId for top-level,parentId?,dependencies?,checkpoints:[{title,budgetSeconds,dependencies?}]); checkpoint_add(taskId,title,budgetSeconds,dependencies?); budget_set(checkpointId,budgetSeconds) fills a missing legacy budget once; budget_extend(checkpointId,budgetSeconds) starts t additional seconds after timeout and multiplies confidence by 0.6^(t/900); rename(id,title); complete(checkpointId,summary); reopen(checkpointId,reason); ignore(id,ignored:boolean,reason); dependencies(id,dependencies,reason); refresh(id,summary,dependencies?,outcome?:keep|reopen); checkpoint_split(checkpointId,parts:[{title,budgetSeconds,share?,dependencies?}]); task_split(taskId,groups:[{title,checkpointIds,dependencies?}]). Each budgetSeconds is a positive integer within the session's maxBudgetSeconds (default 300). Dependencies are [{id,kind:strict|soft}]. Splits require 2+ parts/groups, all shares or none. Refresh atomically reviews/replaces edges; done checkpoints require explicit keep/reopen. Tasks and checkpoints accept optional verify: [{tool, contains?, minCalls?, expectSuccess?}] requirements over the attributed call log; gated completions are rejected until the matching work runs through task_run. Never delete nodes; inspect available blockers to plan recovery.",
+    description: "Manage a paged task forest. Inspect: pages(), list(taskId?,pageId?), available(pageId?,taskId?,includeBlocked?), history(id?,limit?), calls(taskId?,checkpointId?,limit?) for the attributed call log, changes(taskId?,checkpointId?) for file changes per checkpoint, tools(query?). Mutate: page_create(title); task_create(title,pageId for top-level,parentId?,dependencies?,checkpoints:[{title,budgetSeconds,dependencies?}]); checkpoint_add(taskId,title,budgetSeconds,dependencies?); budget_set(checkpointId,budgetSeconds) fills a missing legacy budget once; budget_extend(checkpointId,budgetSeconds) starts t additional seconds after timeout and multiplies confidence by 0.6^(t/900); rename(id,title); complete(checkpointId,summary); reopen(checkpointId,reason); ignore(id,ignored:boolean,reason); dependencies(id,dependencies,reason); refresh(id,summary,dependencies?,outcome?:keep|reopen); checkpoint_split(checkpointId,parts:[{title,budgetSeconds,share?,dependencies?}]); task_split(taskId,groups:[{title,checkpointIds,dependencies?}]). Each budgetSeconds is a positive integer within the session's maxBudgetSeconds (default 300). Dependencies are [{id,kind:strict|soft}]. Splits require 2+ parts/groups, all shares or none. Refresh atomically reviews/replaces edges; done checkpoints require explicit keep/reopen. Tasks and checkpoints accept optional requirements: [{tool, contains?, minCalls?, expectSuccess?}] over the attributed call log, set at creation or with the requirements action; gated completions are rejected until the matching work runs through task_run. Never delete nodes; inspect available blockers to plan recovery.",
     promptSnippet: "Create and manage task trees, checkpoints, splits and execution history",
     prepareArguments(args) { return coerceNumericStrings(args) as Static<typeof ManagementSchema>; },
     promptGuidelines: ["Use task_manage to create a leaf task and checkpoints before executing work through task_run. Provide a result summary when using task_manage complete."],
@@ -379,6 +380,7 @@ export default function taskbus(pi: ExtensionAPI): void {
         case "page_create": change = { type: "page_created", title: params.title }; break;
         case "ignore": change = { type: "ignore_changed", id: params.id, ignored: params.ignored, reason: params.reason }; break;
         case "dependencies": change = { type: "dependencies_changed", id: params.id, dependencies: params.dependencies, reason: params.reason }; break;
+        case "requirements": change = { type: "requirements_changed", id: params.id, requirements: params.requirements, reason: params.reason }; break;
         case "refresh": change = { type: "node_refreshed", id: params.id, summary: params.summary, dependencies: params.dependencies, outcome: params.outcome }; break;
         case "task_create": change = { type: "task_created", ...params }; break;
         case "checkpoint_add": change = { type: "checkpoint_added", ...params }; break;
@@ -573,7 +575,8 @@ export default function taskbus(pi: ExtensionAPI): void {
         "- A line whose [ID] remains but whose title changed: rename that ID.",
         "- A removed line: ignore that node with ignored=true and a short reason; nodes are never deleted, and ignored nodes never satisfy prerequisites.",
         `- A new line without an [ID]: create it. Top-level task_create requires pageId ${pageId}; child tasks inherit their parent's page. ${budgetNote}`,
-        "- Regrouped or moved content: use checkpoint_split/task_split; deps: hints map to dependencies actions.",
+        "- Regrouped or moved content: use checkpoint_split/task_split; deps: hints map to the dependencies action.",
+        "- Acceptance hints like (requirements: npm test) on existing IDs: set them with the requirements action, an empty list clears them; on new lines pass requirements at creation.",
         "- Do not invent unrelated work, complete or reopen anything on your own, and prefer the least destructive action that matches the edit.",
       ].join("\n");
       pi.sendMessage({ customType: "taskbus-plan", content, display: true }, { triggerTurn: true });

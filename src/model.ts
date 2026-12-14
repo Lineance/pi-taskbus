@@ -60,10 +60,10 @@ export function unmetRequirements(state: State, history: readonly Envelope[], re
     return matched >= (rule.minCalls ?? 1) ? [] : [`${describeRequirement(rule)} (${matched}/${rule.minCalls ?? 1} matched calls)`];
   });
 }
-export interface NodeFields { ignored?: boolean; dependencies?: Dependency[]; dirtyReasons?: string[]; review?: string; verify?: Requirement[] }
+export interface NodeFields { ignored?: boolean; dependencies?: Dependency[]; dirtyReasons?: string[]; review?: string; requirements?: Requirement[] }
 export interface Page { id: string; title: string }
 // Missing budgets are only supported when replaying old journal entries.
-export interface CheckpointSpec { title: string; budgetSeconds?: number; dependencies?: Dependency[]; verify?: Requirement | Requirement[] }
+export interface CheckpointSpec { title: string; budgetSeconds?: number; dependencies?: Dependency[]; requirements?: Requirement | Requirement[] }
 export function validateBudgetSeconds(seconds: unknown, max = MAX_BUDGET_SECONDS): number {
   if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > max) {
     throw new Error(`budgetSeconds must be a positive integer in seconds (max ${max})`);
@@ -121,15 +121,16 @@ export interface State {
   nextCheckpoint: number;
 }
 export interface Part extends CheckpointSpec { share?: number }
-export interface TaskGroup { title: string; checkpointIds: string[]; dependencies?: Dependency[]; verify?: Requirement | Requirement[] }
+export interface TaskGroup { title: string; checkpointIds: string[]; dependencies?: Dependency[]; requirements?: Requirement | Requirement[] }
 export type Event =
   | { type: "initialized"; config: TaskbusConfig }
-  | { type: "task_created"; title: string; parentId?: string; pageId?: string; dependencies?: Dependency[]; verify?: Requirement | Requirement[]; checkpoints: (string | CheckpointSpec)[] }
+  | { type: "task_created"; title: string; parentId?: string; pageId?: string; dependencies?: Dependency[]; requirements?: Requirement | Requirement[]; checkpoints: (string | CheckpointSpec)[] }
   | ({ type: "checkpoint_added"; taskId: string } & CheckpointSpec)
   | { type: "page_created"; title: string }
   | { type: "ignore_changed"; id: string; ignored: boolean; reason: string }
   | { type: "node_refreshed"; id: string; summary: string; dependencies?: Dependency[]; outcome?: "keep" | "reopen" }
   | { type: "dependencies_changed"; id: string; dependencies: Dependency[]; reason: string }
+  | { type: "requirements_changed"; id: string; requirements: Requirement | Requirement[]; reason: string }
   | { type: "renamed"; id: string; title: string }
   | { type: "checkpoint_completed"; id: string; summary: string }
   | { type: "checkpoint_reopened"; id: string; reason: string }
@@ -252,7 +253,7 @@ function validateWorkEligibility(state: State, checkpoint: Checkpoint, requireBu
   if (reasons.length) throw new Error(reasons.join("; "));
 }
 function addCheckpoint(state: State, task: LeafTask, spec: string | CheckpointSpec, semantics: JournalSemantics, effort = 0, sourceId?: string): Checkpoint {
-  const { title, budgetSeconds, dependencies, verify } = typeof spec === "string" ? { title: spec, budgetSeconds: undefined, dependencies: undefined, verify: undefined } : spec;
+  const { title, budgetSeconds, dependencies, requirements } = typeof spec === "string" ? { title: spec, budgetSeconds: undefined, dependencies: undefined, requirements: undefined } : spec;
   const max = semantics >= 5 ? state.config.maxBudgetSeconds : MAX_BUDGET_SECONDS;
   const budgetsOff = state.config.budgetsEnabled === false;
   // Budgets are mandatory for current sessions unless the session disabled time budgets.
@@ -260,7 +261,7 @@ function addCheckpoint(state: State, task: LeafTask, spec: string | CheckpointSp
     ? (budgetSeconds === undefined && budgetsOff ? undefined : validateBudgetSeconds(budgetSeconds, max))
     : undefined;
   const id = `CP-${state.nextCheckpoint++}`;
-  const checkpoint: Checkpoint = { id, taskId: task.id, title: text(title, "Checkpoint title"), status: "pending", effort, reminders: {}, ...(budget === undefined ? {} : { budgetSeconds: budget }), ...(dependencies === undefined ? {} : { dependencies: structuredClone(dependencies) }), ...(verify === undefined ? {} : { verify: validateRequirements(verify, "verify") }), ...(sourceId ? { sourceId } : {}) };
+  const checkpoint: Checkpoint = { id, taskId: task.id, title: text(title, "Checkpoint title"), status: "pending", effort, reminders: {}, ...(budget === undefined ? {} : { budgetSeconds: budget }), ...(dependencies === undefined ? {} : { dependencies: structuredClone(dependencies) }), ...(requirements === undefined ? {} : { requirements: validateRequirements(requirements, "requirements") }), ...(sourceId ? { sourceId } : {}) };
   state.checkpoints[id] = checkpoint;
   task.checkpointIds.push(id);
   return checkpoint;
@@ -322,7 +323,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       if (parent && event.pageId && event.pageId !== pageId) throw new Error("Child tasks inherit their parent page");
       const id = `T-${state.nextTask++}`;
       const task: LeafTask = { kind: "leaf", id, title: text(event.title, "Task title"), checkpointIds: [], ...(parent ? { parentId: parent.id } : {}) };
-      if (event.verify !== undefined) task.verify = validateRequirements(event.verify, "verify");
+      if (event.requirements !== undefined) task.requirements = validateRequirements(event.requirements, "requirements");
       state.tasks[id] = task;
       state.pageByTask[id] = pageId;
       task.dependencies = structuredClone(event.dependencies);
@@ -352,8 +353,8 @@ export function transition(previous: State, event: Event, semantics: JournalSema
         assertNotTimedOut(checkpoint, now);
         validateWorkEligibility(state, boundCheckpoint(state, checkpoint.taskId, checkpoint.id));
         // Own requirements gate: the checkpoint's own evidence must already be attributed.
-        if (checkpoint.verify?.length) {
-          const unmet = unmetRequirements(state, journal, checkpoint.verify, { checkpointId: checkpoint.id });
+        if (checkpoint.requirements?.length) {
+          const unmet = unmetRequirements(state, journal, checkpoint.requirements, { checkpointId: checkpoint.id });
           if (unmet.length) throw new Error(`${checkpoint.id} requirements unmet: ${unmet.join("; ")}`);
         }
       }
@@ -367,22 +368,22 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       // Nearest binding task gate: only fires when this completion would finish the task.
       if (!legacy) {
         let walker: Task | undefined = state.tasks[checkpoint.taskId];
-        let chainHasVerify = checkpoint.verify?.length !== undefined && checkpoint.verify.length > 0;
+        let chainHasRequirements = checkpoint.requirements?.length !== undefined && checkpoint.requirements.length > 0;
         let gated = false;
         while (walker) {
-          if (walker.verify?.length && nodeState(state, walker.id).done) {
-            const unmet = unmetRequirements(state, journal, walker.verify, { taskId: walker.id });
+          if (walker.requirements?.length && nodeState(state, walker.id).done) {
+            const unmet = unmetRequirements(state, journal, walker.requirements, { taskId: walker.id });
             if (unmet.length) throw new Error(`${walker.id} requirements unmet: ${unmet.join("; ")}`);
             gated = true;
             break;
           }
-          if (walker.verify?.length) chainHasVerify = true;
+          if (walker.requirements?.length) chainHasRequirements = true;
           walker = walker.parentId ? state.tasks[walker.parentId] : undefined;
         }
-        if (!chainHasVerify && !gated) {
+        if (!chainHasRequirements && !gated) {
           // Sessions that never declare requirements keep the original silent behavior.
-          const usesVerify = Object.values(state.tasks).some((task) => task.verify?.length) || Object.values(state.checkpoints).some((entry) => entry.verify?.length);
-          if (usesVerify) {
+          const usesRequirements = Object.values(state.tasks).some((task) => task.requirements?.length) || Object.values(state.checkpoints).some((entry) => entry.requirements?.length);
+          if (usesRequirements) {
             let nearest: Task | undefined = state.tasks[checkpoint.taskId];
             while (nearest && !nodeState(state, nearest.id).done) nearest = nearest.parentId ? state.tasks[nearest.parentId] : undefined;
             if (nearest) notices.push(`${nearest.id} completed without machine-checked evidence`);
@@ -435,8 +436,8 @@ export function transition(previous: State, event: Event, semantics: JournalSema
         notices.push(...reminders(state, child));
       }
       // Verify rules describe the original scope; parts must opt into their own rules explicitly.
-      if (source.verify?.length && !event.parts.some((part) => part.verify !== undefined)) {
-        notices.push(`${source.id}'s verify rule was dropped by the split; specify verify on parts if needed`);
+      if (source.requirements?.length && !event.parts.some((part) => part.requirements !== undefined)) {
+        notices.push(`${source.id}'s requirements were dropped by the split; specify requirements on parts if needed`);
       }
       task.checkpointIds.splice(-ids.length);
       task.checkpointIds.splice(oldIndex, 0, ...ids);
@@ -455,7 +456,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       state.tasks[source.id] = branch;
       for (const group of event.groups) {
         const id = `T-${state.nextTask++}`;
-        const child: LeafTask = { kind: "leaf", id, title: text(group.title, "Child task title"), parentId: branch.id, dependencies: structuredClone(group.dependencies), checkpointIds: [...group.checkpointIds], ...(group.verify !== undefined ? { verify: validateRequirements(group.verify, "verify") } : {}) };
+        const child: LeafTask = { kind: "leaf", id, title: text(group.title, "Child task title"), parentId: branch.id, dependencies: structuredClone(group.dependencies), checkpointIds: [...group.checkpointIds], ...(group.requirements !== undefined ? { requirements: validateRequirements(group.requirements, "requirements") } : {}) };
         state.tasks[id] = child;
         state.pageByTask[id] = state.pageByTask[branch.id];
         branch.childIds.push(id);
@@ -481,6 +482,14 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       node.dependencies = structuredClone(event.dependencies);
       node.review = text(event.reason, "Dependency change reason");
       markDirty(state, event.id, "Dependencies changed; refresh required");
+      break;
+    }
+    case "requirements_changed": {
+      assertLive(state, event.id);
+      const node = getNode(state, event.id);
+      node.requirements = validateRequirements(event.requirements, "requirements");
+      node.review = text(event.reason, "Requirements change reason");
+      markDirty(state, event.id, "Requirements changed; refresh required");
       break;
     }
     case "node_refreshed": {
@@ -669,7 +678,7 @@ export function affectedTasks(state: State, event: Event): string[] {
   switch (event.type) {
     case "task_created": return event.parentId ? [event.parentId] : [];
     case "checkpoint_added": case "task_split": return [event.taskId];
-    case "ignore_changed": case "node_refreshed": case "dependencies_changed":
+    case "ignore_changed": case "node_refreshed": case "dependencies_changed": case "requirements_changed":
       return [state.tasks[event.id]?.id ?? getCheckpoint(state, event.id).taskId];
     case "renamed": return state.pages.some((page) => page.id === event.id) ? [] : [state.tasks[event.id]?.id ?? getCheckpoint(state, event.id).taskId];
     case "checkpoint_completed": case "checkpoint_reopened": case "checkpoint_split": case "checkpoint_budget_set": case "checkpoint_budget_extended": return [getCheckpoint(state, event.id).taskId];

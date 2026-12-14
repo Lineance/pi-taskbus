@@ -553,7 +553,7 @@ test("the system prompt adapts to time budgets being disabled", () => {
     assert.match(section, /Time budgets are disabled for this session/);
     assert.match(section, /budget_set\/budget_extend are unavailable/);
     // The verify section still applies.
-    assert.match(section, /verify rule/);
+    assert.match(section, /Requirements \{tool/);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });
 

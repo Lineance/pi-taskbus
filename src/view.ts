@@ -372,12 +372,12 @@ export class TaskTreeComponent implements Component, Focusable {
         detailLines.push(`Requires ${edge.ownerId === id ? "own" : `inherited from ${edge.ownerId}`} ${edge.kind} ${edge.id} @ ${state.pageByTask[taskId]}: ${status.completion}${status.dirty ? ", dirty" : ""} · ${safeText(target.title)}`);
       }
       for (const blocker of dependency.blockers) detailLines.push(`Blocked: ${safeText(blocker)}`);
-      const verify = checkpoint?.verify ?? state.tasks[id]?.verify;
-      if (verify?.length) {
+      const requirements = checkpoint?.requirements ?? state.tasks[id]?.requirements;
+      if (requirements?.length) {
         const history = this.source.history();
-        for (const rule of verify) {
+        for (const rule of requirements) {
           const unmet = unmetRequirements(state, history, [rule], checkpoint ? { checkpointId: id } : { taskId: id });
-          detailLines.push(`${unmet.length ? "\u2717" : "\u2713"} Verify: ${describeRequirement(rule)}${unmet.length ? ` \u00b7 unmet: ${safeText(unmet[0])}` : ""}`);
+          detailLines.push(`${unmet.length ? "\u2717" : "\u2713"} Requires: ${describeRequirement(rule)}${unmet.length ? ` \u00b7 unmet: ${safeText(unmet[0])}` : ""}`);
         }
       }
       if (checkpoint) {
