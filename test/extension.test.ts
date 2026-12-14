@@ -527,7 +527,7 @@ test("/taskbus argument completions list subcommands and the --file switch", () 
   try {
     h.handlers.get("session_start")!({}, h.ctx);
     const complete = (prefix: string) => { const items = h.commands.get("taskbus").getArgumentCompletions(prefix); return items === null ? null : items.map((item: { label: string }) => item.label); };
-    assert.deepEqual(complete(""), ["on", "off", "edit", "json", "history", "recover"]);
+    assert.deepEqual(complete(""), ["on", "off", "edit", "hide", "show", "json", "history", "recover"]);
     assert.deepEqual(complete("o"), ["on", "off"]);
     assert.deepEqual(complete("edit"), ["edit"]);
     assert.deepEqual(complete("edit -"), ["--file <path>"]);
@@ -779,4 +779,41 @@ test("prepareArguments repairs common shape mistakes before validation", () => {
     assert.deepEqual(intact.args, { path: "a.ts" });
     assert.equal((run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: "[1]" }) as { args: unknown }).args, "[1]");
   } finally { rmSync(h.dir, { recursive: true }); }
+});
+
+test("/taskbus hide visually hides the tree while tracking continues", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "隐藏任务", checkpoints: [{ title: "验收", budgetSeconds: 120 }] });
+    assert.ok(h.widgets.has("taskbus"));
+    await h.commands.get("taskbus").handler("hide", h.ctx);
+    assert.equal(h.widgets.has("taskbus"), false);
+    assert.match(h.notifications.at(-1)!, /hidden/);
+    // The gateway keeps enforcing attribution while hidden.
+    assert.match(h.handlers.get("tool_call")!({ toolName: "read", toolCallId: "direct" }, h.ctx)!.reason, /task_run/);
+    // Tracking and state changes keep working and persist.
+    await manage({ action: "checkpoint_add", taskId: "T-1", title: "追加", budgetSeconds: 60 });
+    const replay = TaskStore.restore(h.all.map((entry) => entry.data), DEFAULT_CONFIG, () => {});
+    assert.equal(replay.state.panelHidden, true);
+    h.handlers.get("session_tree")!({}, h.ctx);
+    assert.equal(h.widgets.has("taskbus"), false);
+    // Shortcuts ignore input while hidden.
+    await h.shortcuts.get("alt+j").handler(h.ctx);
+    assert.match(h.notifications.at(-1)!, /hidden|already|隐藏|追加|shortcuts/);
+    // show restores.
+    await h.commands.get("taskbus").handler("show", h.ctx);
+    assert.ok(h.widgets.has("taskbus"));
+    // off+on respects the hidden state.
+    await h.commands.get("taskbus").handler("hide", h.ctx);
+    await h.commands.get("taskbus").handler("off", h.ctx);
+    await h.commands.get("taskbus").handler("on", h.ctx);
+    assert.equal(h.widgets.has("taskbus"), false);
+    await h.commands.get("taskbus").handler("show", h.ctx);
+    assert.ok(h.widgets.has("taskbus"));
+    await h.commands.get("taskbus").handler("hide", h.ctx);
+    await h.commands.get("taskbus").handler("hide", h.ctx);
+    assert.match(h.notifications.at(-1)!, /already hidden/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });

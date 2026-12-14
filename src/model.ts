@@ -127,6 +127,7 @@ export interface State {
   revision: number;
   countdownsPausedAt?: number;
   enabled?: boolean;
+  panelHidden?: boolean;
   config: TaskbusConfig;
   roots: string[];
   pages: Page[];
@@ -157,6 +158,7 @@ export type Event =
   | { type: "checkpoint_budget_extended"; id: string; budgetSeconds: number }
   | { type: "budget_started"; id: string }
   | { type: "enabled_changed"; enabled: boolean }
+  | { type: "panel_changed"; hidden: boolean }
   | { type: "forced_countdown_started"; id: string; seconds: number }
   | { type: "forced_countdown_cancelled"; id: string }
   | { type: "checkpoints_expired"; ids: string[] }
@@ -322,6 +324,10 @@ export function transition(previous: State, event: Event, semantics: JournalSema
     }
     case "enabled_changed": {
       state.enabled = event.enabled;
+      break;
+    }
+    case "panel_changed": {
+      state.panelHidden = event.hidden;
       break;
     }
     case "page_created": {

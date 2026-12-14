@@ -19,6 +19,7 @@ Restart Pi or run `/reload`. Ask the agent: “Plan this work in checkpoints, gi
 - **Progress:** The tree above the editor shows tasks, checkpoints, and active work. Open `/taskbus` for the full tree, including blockers and completion summaries.
 - **Time budgets:** Checkpoints, tasks, and pages show used and total time. Timers run while the agent thinks or calls tools and pause when it stops. The default allocation limit is 300 seconds. After a timeout, the agent can request more time at a confidence cost. Set `"budgetsEnabled": false` in the configuration to run without time pressure.
 - **Switch it off:** `/taskbus off` releases the tools, hides the tree and freezes the timers; `/taskbus on` restores everything.
+- **Hide the tree:** `/taskbus hide` clears the resident panel while Taskbus keeps tracking; `/taskbus show` brings it back.
 - **Edit as text:** `/taskbus edit` opens the current page as editable text (IDs, statuses, budgets, summaries); submit and the agent reconciles the tree. `--file <path>` imports a plan from a file.
 - **Prerequisites:** Tasks and checkpoints can wait for earlier work. If a prerequisite changes, affected work is marked for review.
 - **Requirements:** Tasks and checkpoints can declare what the call log must show — reads of specific files, successful test runs, minimum call counts. The final completion of a gated task is rejected until the evidence exists.

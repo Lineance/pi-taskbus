@@ -99,6 +99,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   let agentRunning = false;
   const attribution = new Attribution(MANAGEMENT);
   const isEnabled = (): boolean => store?.state.enabled !== false;
+  const panelVisible = (): boolean => isEnabled() && store?.state.panelHidden !== true;
   const persist = (entry: Parameters<ExtensionAPI["appendEntry"]>[1]) => pi.appendEntry(ENTRY_TYPE, entry);
   function ready(): TaskStore {
     if (failure) throw new Error(`Taskbus initialization or persistence error: ${failure}`);
@@ -124,7 +125,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   function refresh(ctx: ExtensionContext): void {
     changed?.();
     if (ctx.mode !== "tui") return;
-    if (!isEnabled()) {
+    if (!panelVisible()) {
       if (updatePanel) { ctx.ui.setWidget("taskbus", undefined); updatePanel = undefined; }
       return;
     }
@@ -523,7 +524,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   }
 
   pi.registerShortcut("alt+t", { description: "Set a missing checkpoint budget or toggle its forced countdown", handler: async (ctx) => {
-    if (ctx.mode !== "tui" || !store || !isEnabled()) return;
+    if (ctx.mode !== "tui" || !store || !panelVisible()) return;
     const selected = treeRows(store.state, { ...view, query: "" }).find((row) => row.id === view.selectedId && row.kind === "checkpoint");
     await toggleCountdown(selected?.id, ctx);
   } });
@@ -533,7 +534,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     ["alt+h", "left", "Fold a resident task tree node"], ["alt+l", "right", "Unfold a resident task tree node"],
   ] as const) {
     pi.registerShortcut(key, { description, handler: async (ctx) => {
-      if (ctx.mode !== "tui" || !store || !isEnabled()) return;
+      if (ctx.mode !== "tui" || !store || !panelVisible()) return;
       navigateTree(store.state, view, action);
       refresh(ctx);
     } });
@@ -541,7 +542,7 @@ export default function taskbus(pi: ExtensionAPI): void {
 
   for (const [key, delta] of [["alt+shift+h", -1], ["alt+shift+l", 1]] as const) {
     pi.registerShortcut(key, { description: "Switch taskbus page", handler: async (ctx) => {
-      if (ctx.mode !== "tui" || !store || !isEnabled()) return;
+      if (ctx.mode !== "tui" || !store || !panelVisible()) return;
       switchPage(store.state, view, delta); refresh(ctx);
     } });
   }
@@ -591,6 +592,18 @@ export default function taskbus(pi: ExtensionAPI): void {
     } catch (error) { ctx.ui.notify(`Taskbus: ${safeText((error as Error).message)}`, "warning"); }
   }
 
+  function togglePanel(hidden: boolean, ctx: ExtensionContext): void {
+    try {
+      if (failure) { ctx.ui.notify(`Taskbus: ${safeText(failure)}`, "error"); return; }
+      if (!store) { ctx.ui.notify("Taskbus is waiting for initialization", "warning"); return; }
+      const current = store.state.panelHidden === true;
+      if (current === hidden) { ctx.ui.notify(hidden ? "The task tree is already hidden" : "The task tree is already visible", "info"); return; }
+      store.commit({ type: "panel_changed", hidden }, Date.now());
+      refresh(ctx);
+      ctx.ui.notify(hidden ? "Task tree hidden; Taskbus keeps tracking. /taskbus show restores it." : "Task tree visible again.", "info");
+    } catch (error) { ctx.ui.notify(`Taskbus: ${safeText((error as Error).message)}`, "warning"); }
+  }
+
   async function toggleEnabled(enabled: boolean, ctx: ExtensionContext): Promise<void> {
     try {
       if (failure) { ctx.ui.notify(`Taskbus: ${safeText(failure)}`, "error"); return; }
@@ -615,6 +628,8 @@ const TASKBUS_SUBCOMMANDS: AutocompleteItem[] = [
   { value: "on ", label: "on", description: "Enable Taskbus; declare its tools and restore the tree" },
   { value: "off ", label: "off", description: "Disable Taskbus; release tools, hide the tree, freeze timers" },
   { value: "edit ", label: "edit", description: "Edit the current page's plan as text" },
+  { value: "hide ", label: "hide", description: "Hide the resident tree; Taskbus keeps tracking" },
+  { value: "show ", label: "show", description: "Show the resident tree again" },
   { value: "json ", label: "json", description: "Inspect task state as JSON" },
   { value: "history ", label: "history", description: "Show recent task events" },
   { value: "recover ", label: "recover", description: "Retry pending work accounting" },
@@ -634,11 +649,12 @@ function taskbusArgumentCompletions(prefix: string): AutocompleteItem[] | null {
 }
 
   pi.registerCommand("taskbus", {
-    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus; edit [--file path] opens the plan in an editor; json or history inspects data",
+    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus, hide|show toggles the resident tree; edit [--file path] opens the plan in an editor; json or history inspects data",
     getArgumentCompletions: taskbusArgumentCompletions,
     handler: async (args, ctx) => {
       const sub = args.trim();
       if (sub === "on" || sub === "off") { await toggleEnabled(sub === "on", ctx); return; }
+      if (sub === "hide" || sub === "show") { togglePanel(sub === "hide", ctx); return; }
       if (sub === "edit" || sub.startsWith("edit ")) { await editPlan(sub, ctx); return; }
       if (sub === "recover") {
         if (attribution.activeTasks().length) { ctx.ui.notify("Wait for active work calls to finish before retrying recovery", "warning"); return; }

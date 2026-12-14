@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+`/taskbus hide` and `/taskbus show` toggle the resident tree without affecting tracking, gating or timing. The choice is a session event and replays with the branch.
+
 Replay hardening: the management-tool requirements tolerance now covers creation and split events (`task_created`, `checkpoint_added`, `checkpoint_split` parts, `task_split` groups) as well as requirements changes, so journals written before the rejection existed restore with those rules sanitized out instead of failing to load. Pre-rename journals replay `verify` rules as `requirements`, keeping restored gates binding.
 
 Budget extensions clear the countdown-report share memory (`countdownReports` threshold mode): the extended allocation reports on first sight and threshold crossings fire again instead of staying silent until the next restore.
