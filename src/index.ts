@@ -287,7 +287,10 @@ export default function taskbus(pi: ExtensionAPI): void {
     countdownReport(event.toolName, now, record !== undefined);
   });
   pi.on("before_agent_start", (event) => {
-    if (!isEnabled()) return;
+    if (!isEnabled()) {
+      event.systemPromptOptions.sections["taskbus"] = "Taskbus is off: work tools run unrestricted; /taskbus on re-enables planning and attribution.";
+      return;
+    }
     const current = ready();
     event.systemPromptOptions.sections["taskbus"] = [
       "<taskbus>",

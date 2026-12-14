@@ -17,6 +17,8 @@ export interface TaskbusConfig {
   budgetsEnabled: boolean;
   /** Remaining-share percentages (array) or an attributed-call interval (number) for after-call countdown summaries; 1 is the original per-call behavior, [] disables them. */
   countdownReports: number[] | number;
+  /** Initial Taskbus state for new sessions; false starts them disabled with tools released. */
+  defaultEnabled: boolean;
   thresholds: ConfidenceThreshold[];
 }
 
@@ -27,6 +29,7 @@ export const DEFAULT_CONFIG: TaskbusConfig = {
   reminderEvery: 5,
   budgetsEnabled: true,
   countdownReports: 1,
+  defaultEnabled: true,
   thresholds: [
     {
       id: "review",
@@ -48,7 +51,7 @@ function object(value: unknown): value is Record<string, unknown> {
 }
 export function validateConfig(value: unknown): TaskbusConfig {
   if (!object(value)) throw new Error("Taskbus configuration must be an object");
-  const keys = ["decay", "checkpointLimit", "maxBudgetSeconds", "reminderEvery", "budgetsEnabled", "countdownReports", "thresholds"];
+  const keys = ["decay", "checkpointLimit", "maxBudgetSeconds", "reminderEvery", "budgetsEnabled", "countdownReports", "defaultEnabled", "thresholds"];
   for (const key of Object.keys(value)) if (!keys.includes(key)) throw new Error(`Unknown configuration option: ${key}`);
   if (typeof value.decay !== "number" || !Number.isFinite(value.decay) || value.decay <= 0 || value.decay >= 1) {
     throw new Error("decay must be greater than 0 and less than 1");
@@ -63,6 +66,8 @@ export function validateConfig(value: unknown): TaskbusConfig {
   }
   const budgetsEnabled = Object.hasOwn(value, "budgetsEnabled") ? value.budgetsEnabled : true;
   if (typeof budgetsEnabled !== "boolean") throw new Error("budgetsEnabled must be a boolean");
+  const defaultEnabled = Object.hasOwn(value, "defaultEnabled") ? value.defaultEnabled : true;
+  if (typeof defaultEnabled !== "boolean") throw new Error("defaultEnabled must be a boolean");
   const countdownReports = Object.hasOwn(value, "countdownReports") ? value.countdownReports : DEFAULT_CONFIG.countdownReports;
   let levels: number | number[];
   if (typeof countdownReports === "number") {
@@ -100,7 +105,7 @@ export function validateConfig(value: unknown): TaskbusConfig {
     if (threshold.color !== "warning" && threshold.color !== "error") throw new Error("Threshold color must be warning or error");
     if (typeof threshold.prompt !== "string" || !threshold.prompt.trim()) throw new Error("Threshold prompt must contain text");
   }
-  const config = structuredClone({ ...value, maxBudgetSeconds, budgetsEnabled, countdownReports: levels }) as unknown as TaskbusConfig;
+  const config = structuredClone({ ...value, maxBudgetSeconds, budgetsEnabled, defaultEnabled, countdownReports: levels }) as unknown as TaskbusConfig;
   config.thresholds.sort((a, b) => b.below - a.below);
   return config;
 }

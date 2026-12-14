@@ -437,7 +437,7 @@ test("taskbus off releases tools and gate and freezes countdowns; on restores ev
     assert.equal(h.handlers.get("tool_call")!({ toolName: "read", toolCallId: "direct" }, h.ctx), undefined);
     const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
     h.handlers.get("before_agent_start")!(prompt, h.ctx);
-    assert.equal("taskbus" in prompt.systemPromptOptions.sections, false);
+    assert.match(prompt.systemPromptOptions.sections.taskbus, /Taskbus is off/);
     assert.ok(h.all.some((entry) => entry.data.event.type === "enabled_changed"));
     const replay = TaskStore.restore(h.all.map((entry) => entry.data), DEFAULT_CONFIG, () => {});
     assert.equal(replay.state.enabled, false);
@@ -677,4 +677,41 @@ test("the gateway stands down when task_run is not declared to the session model
     h.activeTools.push("task_run");
     assert.match(h.handlers.get("tool_call")!({ ...event, toolCallId: "gated" }, h.ctx)!.reason, /task_run/);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("defaultEnabled false starts sessions disabled with a minimal agent notice", async () => {
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ defaultEnabled: false }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    assert.equal(h.widgets.has("taskbus"), false);
+    assert.equal(h.activeTools.includes("task_run"), false);
+    const event = { toolCallId: "free", toolName: "read", input: {} };
+    assert.equal(h.handlers.get("tool_call")!(event, h.ctx), undefined);
+    const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+    h.handlers.get("before_agent_start")!(prompt, h.ctx);
+    assert.match(prompt.systemPromptOptions.sections.taskbus, /Taskbus is off/);
+    // Enabling at runtime restores everything without restarting.
+    h.setBranch([]);
+    h.handlers.get("session_tree")!({}, h.ctx);
+    await h.commands.get("taskbus").handler("on", h.ctx);
+    assert.ok(h.widgets.has("taskbus"));
+    assert.ok(h.activeTools.includes("task_run"));
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("replaying a default-disabled journal keeps the disabled start state", () => {
+  const log: Envelope[] = [];
+  const store = new TaskStore({ ...DEFAULT_CONFIG, defaultEnabled: false }, (entry) => log.push(structuredClone(entry)));
+  store.commit({ type: "initialized", config: { ...DEFAULT_CONFIG, defaultEnabled: false } });
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  assert.equal(restored.state.enabled, false);
+  // Legacy journals keep the enabled start.
+  const legacy = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Record<string, unknown>;
+  delete legacy.defaultEnabled;
+  const oldLog: Envelope[] = [];
+  const oldStore = new TaskStore(DEFAULT_CONFIG, (entry) => oldLog.push(structuredClone(entry)));
+  oldStore.commit({ type: "initialized", config: legacy as never });
+  assert.equal(TaskStore.restore(oldLog, DEFAULT_CONFIG, () => {}).state.enabled, undefined);
 });

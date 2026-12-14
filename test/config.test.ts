@@ -63,3 +63,9 @@ test("countdownReports accepts threshold arrays, call intervals and merges as sc
   }
   assert.throws(() => mergeConfig(DEFAULT_CONFIG, { countdownReports: "every" as never }), /countdownReports/);
 });
+
+test("defaultEnabled defaults to true, merges as scalar and rejects non-boolean values", () => {
+  assert.equal(DEFAULT_CONFIG.defaultEnabled, true);
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { defaultEnabled: false }).defaultEnabled, false);
+  assert.throws(() => mergeConfig(DEFAULT_CONFIG, { defaultEnabled: "off" }), /defaultEnabled/);
+});

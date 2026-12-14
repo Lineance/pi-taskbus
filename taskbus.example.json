@@ -5,6 +5,7 @@
   "reminderEvery": 5,
   "budgetsEnabled": true,
   "countdownReports": 1,
+  "defaultEnabled": true,
   "thresholds": [
     {
       "id": "review",

@@ -297,6 +297,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
     case "initialized": {
       if (state.revision !== 0) throw new Error("Session is already initialized");
       state.config = validateConfig(event.config);
+      if (!state.config.defaultEnabled) state.enabled = false;
       break;
     }
     case "enabled_changed": {
