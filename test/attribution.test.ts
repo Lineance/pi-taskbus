@@ -83,27 +83,32 @@ test("attributed calls carry argument details and mutating file paths", () => {
   attribution.gate({ toolCallId: "root/1", parentToolCallId: "root", toolName: "read", input: { path: "src/auth/login.ts" } }, store.state);
   attribution.gate({ toolCallId: "root/2", parentToolCallId: "root", toolName: "edit", input: { path: "src/auth/login.ts", oldText: "a".repeat(300) } }, store.state);
   attribution.gate({ toolCallId: "root/3", parentToolCallId: "root", toolName: "bash", input: { command: "npm test" } }, store.state);
-  for (const id of ["root/1", "root/2", "root/3"]) {
+  attribution.gate({ toolCallId: "root/4", parentToolCallId: "root", toolName: "write", input: { path: "docs/new.md", content: "one\ntwo\nthree" } }, store.state);
+  attribution.gate({ toolCallId: "root/5", parentToolCallId: "root", toolName: "edit", input: { path: "src/a.ts", edits: [{ oldText: "a\nb\nc", newText: "a\nx\ny\nc" }] } }, store.state);
+  for (const id of ["root/1", "root/2", "root/3", "root/4", "root/5"]) {
     attribution.executed(id);
     attribution.end(id, false, 5);
   }
   const audit = attribution.finish("root");
-  assert.equal(audit.records.length, 3);
+  assert.equal(audit.records.length, 5);
   assert.match(audit.records[0].detail!, /src\/auth\/login\.ts/);
   assert.deepEqual(audit.records[1].files, ["src/auth/login.ts"]);
   assert.equal(audit.records[0].files, undefined);
   assert.match(audit.records[2].detail!, /npm test/);
   assert.ok(audit.records[1].detail!.length <= 200);
+  assert.deepEqual(audit.records[1].addedLines, undefined, "read-only style edit without text gives no counts");
+  assert.deepEqual({ added: audit.records[3].addedLines, removed: audit.records[3].removedLines }, { added: 3, removed: 0 });
+  assert.deepEqual({ added: audit.records[4].addedLines, removed: audit.records[4].removedLines }, { added: 2, removed: 1 });
   for (const record of audit.records) {
-    store.commit({ type: "work_recorded", taskId: "T-1", checkpointId: "CP-1", callId: record.callId, tool: record.tool, units: record.units, isError: record.isError, durationMs: record.durationMs, ...(record.detail ? { detail: record.detail } : {}), ...(record.files ? { files: record.files } : {}) });
+    store.commit({ type: "work_recorded", taskId: "T-1", checkpointId: "CP-1", callId: record.callId, tool: record.tool, units: record.units, isError: record.isError, durationMs: record.durationMs, ...(record.detail ? { detail: record.detail } : {}), ...(record.files ? { files: record.files } : {}), ...(record.addedLines !== undefined ? { addedLines: record.addedLines, removedLines: record.removedLines } : {}) });
   }
   const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
   const calls = checkpointCalls(restored.history, restored.state, {});
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
   assert.match(calls.find((call) => call.tool === "bash")!.detail!, /npm test/);
   assert.deepEqual(checkpointCalls(restored.history, restored.state, { checkpointId: "CP-1", limit: 2 }).length, 2);
   const changes = checkpointChanges(restored.history, restored.state, {});
-  assert.deepEqual(changes, [{ checkpointId: "CP-1", taskId: "T-1", files: ["src/auth/login.ts"], calls: 1 }]);
+  assert.deepEqual(changes, [{ checkpointId: "CP-1", taskId: "T-1", files: ["src/auth/login.ts", "docs/new.md", "src/a.ts"], calls: 3, addedLines: 5, removedLines: 1 }]);
   assert.throws(() => checkpointCalls(restored.history, restored.state, { taskId: "T-404" }), /not found/);
   assert.throws(() => checkpointChanges(restored.history, restored.state, { checkpointId: "CP-404" }), /not found/);
 });

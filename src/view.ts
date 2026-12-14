@@ -375,14 +375,18 @@ export class TaskTreeComponent implements Component, Focusable {
       // Attributed file changes, straight from the journal for the selected node.
       if (checkpoint) {
         const change = checkpointChanges(this.source.history(), state, { checkpointId: id }).at(-1);
-        if (change?.files.length) {
+        if (change) {
           const shown = change.files.slice(0, 4).join(", ");
-          detailLines.push(`Changes: ${safeText(shown)}${change.files.length > 4 ? ` (+${change.files.length - 4} more)` : ""}`);
+          detailLines.push(`Changes: ${change.files.length} file${change.files.length === 1 ? "" : "s"}, +${change.addedLines} -${change.removedLines} \u00b7 ${safeText(shown)}${change.files.length > 4 ? ` (+${change.files.length - 4} more)` : ""}`);
         }
       } else {
         const changes = checkpointChanges(this.source.history(), state, { taskId: id });
-        const files = new Set(changes.flatMap((change) => change.files));
-        if (files.size) detailLines.push(`Changes: ${files.size} file${files.size === 1 ? "" : "s"} across ${changes.length} checkpoint${changes.length === 1 ? "" : "s"}`);
+        if (changes.length) {
+          const files = new Set(changes.flatMap((change) => change.files));
+          const added = changes.reduce((sum, change) => sum + change.addedLines, 0);
+          const removed = changes.reduce((sum, change) => sum + change.removedLines, 0);
+          detailLines.push(`Changes: ${files.size} file${files.size === 1 ? "" : "s"}, +${added} -${removed} across ${changes.length} checkpoint${changes.length === 1 ? "" : "s"}`);
+        }
       }
       const requirements = checkpoint?.requirements ?? state.tasks[id]?.requirements;
       if (requirements?.length) {

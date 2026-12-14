@@ -145,7 +145,7 @@ export type Event =
   | { type: "checkpoints_expired"; ids: string[] }
   | { type: "countdowns_paused" }
   | { type: "countdowns_resumed" }
-  | { type: "work_recorded"; taskId: string; checkpointId: string; callId: string; tool: string; units: 0 | 1; isError: boolean; durationMs: number; detail?: string; files?: string[] };
+  | { type: "work_recorded"; taskId: string; checkpointId: string; callId: string; tool: string; units: 0 | 1; isError: boolean; durationMs: number; detail?: string; files?: string[]; addedLines?: number; removedLines?: number };
 const JOURNAL_SEMANTICS = 7;
 type JournalSemantics = 1 | 2 | 3 | 4 | 5 | 6 | typeof JOURNAL_SEMANTICS;
 export interface Envelope {
@@ -606,6 +606,9 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       const checkpoint = legacy ? getCheckpoint(state, event.checkpointId) : boundCheckpoint(state, event.taskId, event.checkpointId);
       // Admission already checked the deadline; late results still count towards effort.
       if (!legacy && checkpoint.status !== "timed_out") validateWorkEligibility(state, checkpoint);
+      for (const lines of [event.addedLines, event.removedLines] as const) {
+        if (lines !== undefined && (!Number.isInteger(lines) || lines < 0)) throw new Error("Line counts must be non-negative integers");
+      }
       checkpoint.effort += event.units;
       if (event.units) notices.push(...reminders(state, checkpoint));
       break;
@@ -934,8 +937,8 @@ export function checkpointCalls(history: readonly Envelope[], state: State, opti
   }
   return options.limit !== undefined && entries.length > options.limit ? entries.slice(-options.limit) : entries;
 }
-export interface ChangeEntry { checkpointId: string; taskId: string; files: string[]; calls: number }
-/** File paths attributed to mutating calls, grouped per checkpoint (oldest first). */
+export interface ChangeEntry { checkpointId: string; taskId: string; files: string[]; calls: number; addedLines: number; removedLines: number }
+/** File paths and line counts attributed to mutating calls, grouped per checkpoint (oldest first). */
 export function checkpointChanges(history: readonly Envelope[], state: State, options: CallQuery = {}): ChangeEntry[] {
   if (options.taskId) getTask(state, options.taskId);
   if (options.checkpointId) getCheckpoint(state, options.checkpointId);
@@ -945,9 +948,11 @@ export function checkpointChanges(history: readonly Envelope[], state: State, op
     if (event.type !== "work_recorded" || !event.files?.length) continue;
     if (options.checkpointId && event.checkpointId !== options.checkpointId) continue;
     if (options.taskId && event.taskId !== options.taskId) continue;
-    const entry = byCheckpoint.get(event.checkpointId) ?? { checkpointId: event.checkpointId, taskId: event.taskId, files: [], calls: 0 };
+    const entry = byCheckpoint.get(event.checkpointId) ?? { checkpointId: event.checkpointId, taskId: event.taskId, files: [], calls: 0, addedLines: 0, removedLines: 0 };
     for (const file of event.files) if (!entry.files.includes(file)) entry.files.push(file);
     entry.calls++;
+    entry.addedLines += event.addedLines ?? 0;
+    entry.removedLines += event.removedLines ?? 0;
     byCheckpoint.set(event.checkpointId, entry);
   }
   return [...byCheckpoint.values()];

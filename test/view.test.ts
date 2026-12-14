@@ -5,6 +5,7 @@ import { visibleWidth, compositeTuiLine, stripTerminalSequences } from "@earendi
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { TaskStore } from "../src/model.ts";
 import { TaskPanelComponent, TaskTreeComponent, newViewState, overlayHeight, rowLine, safeText, treeRows } from "../src/view.ts";
+import type { Envelope } from "../src/model.ts";
 
 const palette: Record<string, number> = { error: 31, warning: 33, success: 32, accent: 36, muted: 90, dim: 90, text: 37 };
 const theme = { appearance: "dark", style: (text: string, options: { fg?: { r?: number; g?: number; b?: number } }) => `\x1b[38;2;${options.fg?.r};${options.fg?.g};${options.fg?.b}m${text}\x1b[39m`, fg: (color: string, text: string) => `\x1b[${palette[color] ?? 37}m${text}\x1b[39m`, bg: (_color: string, text: string) => `\x1b[44m${text}\x1b[49m`, bold: (text: string) => `\x1b[1m${text}\x1b[22m` } as unknown as Theme;
@@ -332,4 +333,24 @@ test("resident panel shows live task/checkpoint rows, active work and bounded ov
 test("titles display as a single line with terminal escapes removed", () => {
   assert.equal(safeText("标题\x1b[31m变色\x1b[0m\n第二行"), "标题变色 第二行");
   assert.equal(safeText("a\x1b]0;title\x07b"), "ab");
+});
+
+test("details show attributed change counts with file names", () => {
+  const { store, component, view } = setup();
+  const history: Envelope[] = [
+    { version: 1, semantics: 7, revision: 1, timestamp: "2026-01-01T00:00:01.000Z", event: { type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c1", tool: "edit", units: 1, isError: false, durationMs: 1, files: ["src/a.ts"], addedLines: 12, removedLines: 3 } },
+    { version: 1, semantics: 7, revision: 2, timestamp: "2026-01-01T00:00:02.000Z", event: { type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c2", tool: "write", units: 1, isError: false, durationMs: 1, files: ["docs/b.md"], addedLines: 7, removedLines: 0 } },
+  ];
+  const original = store.history;
+  (store as { history: Envelope[] }).history = [...original, ...history];
+  store.commit({ type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c3", tool: "read", units: 0, isError: false, durationMs: 1 });
+  component.handleInput("G");
+  component.handleInput("\r");
+  const lines = component.render(120).join("\n");
+  assert.match(lines, /Changes: 2 files, \+19 -3 \u00b7 src\/a\.ts, docs\/b\.md/);
+  view.selectedId = "T-3";
+  component.handleInput("\r");
+  component.handleInput("\r");
+  const taskLines = component.render(120).join("\n");
+  assert.match(taskLines, /Changes: 2 files, \+19 -3 across 1 checkpoint/);
 });
