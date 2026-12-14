@@ -715,3 +715,27 @@ test("replaying a default-disabled journal keeps the disabled start state", () =
   oldStore.commit({ type: "initialized", config: legacy as never });
   assert.equal(TaskStore.restore(oldLog, DEFAULT_CONFIG, () => {}).state.enabled, undefined);
 });
+
+test("prepareArguments repairs common shape mistakes before validation", () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = h.tools.get("task_manage").prepareArguments.bind(h.tools.get("task_manage"));
+    // String budgetSeconds coerce at the top level, in checkpoints and in split parts.
+    const repaired = manage({ action: "task_create", pageId: "P-1", title: "修复", checkpoints: [{ title: "a", budgetSeconds: "120" }] }) as { budgetSeconds?: unknown; checkpoints: { budgetSeconds?: unknown }[] };
+    assert.equal(repaired.checkpoints[0].budgetSeconds, 120);
+    const parts = manage({ action: "checkpoint_split", checkpointId: "CP-1", parts: [{ title: "a", budgetSeconds: " 60 " }, { title: "b", budgetSeconds: 30 }] }) as { parts: { budgetSeconds?: unknown }[] };
+    assert.equal(parts.parts[0].budgetSeconds, 60);
+    assert.equal(parts.parts[1].budgetSeconds, 30);
+    // Ambiguous or semantic mistakes pass through untouched.
+    assert.equal((manage({ action: "task_create", pageId: "P-1", title: "x", checkpoints: [{ title: "a", budgetSeconds: "120s" }] }) as { checkpoints: { budgetSeconds: unknown }[] }).checkpoints[0].budgetSeconds, "120s");
+    assert.equal((manage({ action: "complete", checkpointId: "CP-1", summary: "ok" }) as { checkpointId: unknown }).checkpointId, "CP-1");
+    // task_run parses stringified args objects; anything else passes through.
+    const run = h.tools.get("task_run").prepareArguments.bind(h.tools.get("task_run"));
+    const parsed = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' }) as { args: { path: string } };
+    assert.deepEqual(parsed.args, { path: "a.ts" });
+    const intact = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: { path: "a.ts" } }) as { args: { path: string } };
+    assert.deepEqual(intact.args, { path: "a.ts" });
+    assert.equal((run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: "[1]" }) as { args: unknown }).args, "[1]");
+  } finally { rmSync(h.dir, { recursive: true }); }
+});

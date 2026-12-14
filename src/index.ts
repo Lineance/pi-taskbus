@@ -1,5 +1,5 @@
 import { CONFIG_DIR_NAME, getAgentDir, truncateHead, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -72,6 +72,18 @@ const RunSchema = Type.Object({
   args: Type.Record(Type.String(), Type.Unknown()),
 });
 
+/** Unambiguous shape repairs applied before schema validation; anything ambiguous passes through. */
+function coerceNumericStrings(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const value = input as Record<string, unknown>;
+  const next = { ...value };
+  const numeric = (field: unknown): unknown => (typeof field === "string" && /^\s*\d+\s*$/.test(field) ? Number(field.trim()) : field);
+  if (typeof value.budgetSeconds === "string") next.budgetSeconds = numeric(value.budgetSeconds);
+  for (const key of ["checkpoints", "parts", "groups"] as const) {
+    if (Array.isArray(value[key])) next[key] = (value[key] as unknown[]).map((item) => coerceNumericStrings(item));
+  }
+  return next;
+}
 function jsonResult(data: unknown) {
   const output = truncateHead(JSON.stringify(data, null, 2), { maxBytes: 40_000, maxLines: 1000 });
   return { content: [{ type: "text" as const, text: output.content + (output.truncated ? "\n[Output truncated; narrow the query using taskId or limit]" : "") }], details: data };
@@ -314,6 +326,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     name: "task_manage", label: "Taskbus Manage", parameters: ManagementSchema,
     description: "Manage a paged task forest. Inspect: pages(), list(taskId?,pageId?), available(pageId?,taskId?,includeBlocked?), history(id?,limit?), calls(taskId?,checkpointId?,limit?) for the attributed call log, changes(taskId?,checkpointId?) for file changes per checkpoint, tools(query?). Mutate: page_create(title); task_create(title,pageId for top-level,parentId?,dependencies?,checkpoints:[{title,budgetSeconds,dependencies?}]); checkpoint_add(taskId,title,budgetSeconds,dependencies?); budget_set(checkpointId,budgetSeconds) fills a missing legacy budget once; budget_extend(checkpointId,budgetSeconds) starts t additional seconds after timeout and multiplies confidence by 0.6^(t/900); rename(id,title); complete(checkpointId,summary); reopen(checkpointId,reason); ignore(id,ignored:boolean,reason); dependencies(id,dependencies,reason); refresh(id,summary,dependencies?,outcome?:keep|reopen); checkpoint_split(checkpointId,parts:[{title,budgetSeconds,share?,dependencies?}]); task_split(taskId,groups:[{title,checkpointIds,dependencies?}]). Each budgetSeconds is a positive integer within the session's maxBudgetSeconds (default 300). Dependencies are [{id,kind:strict|soft}]. Splits require 2+ parts/groups, all shares or none. Refresh atomically reviews/replaces edges; done checkpoints require explicit keep/reopen. Never delete nodes; inspect available blockers to plan recovery.",
     promptSnippet: "Create and manage task trees, checkpoints, splits and execution history",
+    prepareArguments(args) { return coerceNumericStrings(args) as Static<typeof ManagementSchema>; },
     promptGuidelines: ["Use task_manage to create a leaf task and checkpoints before executing work through task_run. Provide a result summary when using task_manage complete."],
     executionMode: "sequential",
     async execute(_callId, input, _signal, _onUpdate, ctx) {
@@ -396,6 +409,16 @@ export default function taskbus(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "task_run", label: "Taskbus Run", parameters: RunSchema,
     description: "Execute a work tool under a pending checkpoint of a leaf task. Requires taskId, checkpointId, tool and original tool args. Use task_manage tools to inspect schemas. Tracks nested calls, effort and granularity confidence.",
+    prepareArguments(args) {
+      const input = (args ?? {}) as { args?: unknown };
+      if (typeof input.args === "string") {
+        try {
+          const parsed: unknown = JSON.parse(input.args);
+          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return { ...(args as object), args: parsed } as Static<typeof RunSchema>;
+        } catch { /* validation reports the original shape */ }
+      }
+      return args as Static<typeof RunSchema>;
+    },
     promptSnippet: "Enforce task/checkpoint attribution for work tools",
     exposure: "model-only",
     reachesTools: () => "all",

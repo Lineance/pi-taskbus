@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Argument repair before schema validation: `task_manage` coerces numeric strings for `budgetSeconds` (top level, checkpoints, split parts), and `task_run` parses a stringified JSON `args` object. Anything ambiguous passes through untouched so validation keeps reporting it.
+
 New `defaultEnabled` configuration option (default `true`). Setting it to `false` starts new sessions with Taskbus disabled — tools released, tree hidden, countdowns frozen — and gives the agent a one-line notice that Taskbus is off and `/taskbus on` re-enables it. Journals written before the option existed replay as enabled.
 
 New `countdownReports` setting keeps per-call countdown summaries as the default (`1`) and adds opt-in throttling: an array such as `[30, 10]` fires only when a running checkpoint's remaining share crosses a configured threshold (merged when several fall in one call), a number summarizes every N attributed calls instead, and an empty array disables them. Threshold and interval modes add a first-sight report after budget or forced-countdown starts and after session restores. Timeout notices are unaffected.
