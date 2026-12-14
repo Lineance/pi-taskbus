@@ -25,6 +25,12 @@ Run `/taskbus json` to inspect state, `/taskbus history` to inspect recent event
 
 `/taskbus off` fully disables Taskbus for the current session branch: work tools are released from the `task_run` gateway, `task_manage` and `task_run` are no longer declared to the model, the resident tree and shortcuts disappear, and countdowns freeze. `/taskbus on` restores all of it. The toggle is recorded as a session event, so it survives branch switches and replays. Disabling is rejected while a `task_run` call is still active. Disabling on one branch does not affect siblings.
 
+## Editing the plan as text
+
+`/taskbus edit` opens a multi-line editor pre-filled with the current page's tree as readable text — IDs, statuses, budgets, summaries and dependency hints on every line. Edit freely: retitle lines, remove them, or write new ones, then submit to send the plan to the agent, which reconciles the tree with `task_manage` (rename changed IDs, ignore removed lines, create unknown ones, map `deps:` hints to dependencies) and replies with a summary of applied actions. `Esc` cancels; submitting unchanged text sends nothing.
+
+`/taskbus edit --file <path>` pre-fills the editor from a file instead (relative paths resolve against the session's working directory), so a plan written anywhere can be imported and adjusted before submission. Editing requires Taskbus to be enabled; a session with `budgetsEnabled: false` tells the agent to create checkpoints without budgets.
+
 ## Countdown controls
 
 Each checkpoint row shows `used / allocated`, including any extensions in the allocation. Running rows are blue, unstarted or paused timers are gray, and timeouts are purple. `F:` marks a user-forced timer. Completed rows use the checkpoint’s confidence color. In task and page totals, completed checkpoints contribute actual elapsed time to both sides. Select a row and open its details to see the remaining countdown or the pause state.

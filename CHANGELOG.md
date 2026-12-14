@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+`/taskbus edit [--file <path>]` opens the current page's task tree as editable text in a multi-line editor. Submitting sends the current tree and the edited text to the agent, which reconciles the tree with task_manage — renaming changed IDs, ignoring removed lines (nodes are never deleted), creating new ones, and mapping deps: hints to dependencies — and replies with a summary. Unchanged submissions send nothing; `--file` pre-fills the editor from a file.
+
 `/taskbus on|off` fully enables or disables Taskbus for the current session branch. Disabling releases work tools from the `task_run` gateway, stops declaring `task_manage` and `task_run` to the model, hides the resident tree and shortcuts, and freezes countdowns; enabling restores everything. The state is recorded as a session event, replays with the branch, and toggling is rejected while work calls are active.
 
 New `budgetsEnabled` configuration option (default `true`). Setting it to `false` runs the session without time pressure: checkpoint budgets become optional, no countdowns or timeouts are scheduled, and work admission no longer requires a budget. User-forced countdowns still work as an on-demand timebox.

@@ -21,9 +21,10 @@ function harness() {
   const shortcuts = new Map<string, any>();
   const widgets = new Map<string, any>();
   const widgetCalls: { key: string; placement?: string }[] = [];
-  const messages: { content: string; display: boolean }[] = [];
+  const messages: { customType?: string; content: string; display: boolean }[] = [];
   const notifications: string[] = [];
   const activeTools: string[] = ["read", "task_manage", "task_run"];
+  let editorTransform: ((prefill: string) => string | undefined) | undefined;
   let promptAnswer: string | undefined;
   let interactTree: ((component: any) => void | Promise<void>) | undefined;
   let requestedRenders = 0;
@@ -54,6 +55,7 @@ function harness() {
         if (factory === undefined) widgets.delete(key);
         else widgets.set(key, typeof factory === "function" ? factory({ terminal: { rows: 30 }, requestRender() { requestedRenders++; } }, theme) : factory);
       }, notify: (text: string) => { notifications.push(text); },
+      editor: async (_title: string, prefill: string) => (editorTransform ? editorTransform(prefill) : undefined),
       custom: async (factory: any, options: any) => {
         let answer: string | undefined;
         const component = factory({ requestRender() {}, terminal: { rows: 24 } }, theme, {}, (value?: string) => { answer = value; });
@@ -79,7 +81,7 @@ function harness() {
     },
   };
   taskbus(pi);
-  return { dir, all, ctx, handlers, tools, commands, shortcuts, widgets, widgetCalls, messages, notifications, activeTools, answer: (value?: string) => { promptAnswer = value; }, interact: (fn: typeof interactTree) => { interactTree = fn; }, renders: () => requestedRenders, setBranch: (value: typeof all) => { branch = value; }, fail: (value: boolean) => { appendFails = value; } };
+  return { dir, all, ctx, handlers, tools, commands, shortcuts, widgets, widgetCalls, messages, notifications, activeTools, answer: (value?: string) => { promptAnswer = value; }, edit: (fn?: (prefill: string) => string | undefined) => { editorTransform = fn; }, interact: (fn: typeof interactTree) => { interactTree = fn; }, renders: () => requestedRenders, setBranch: (value: typeof all) => { branch = value; }, fail: (value: boolean) => { appendFails = value; } };
 }
 
 test("resident task tree installs once above editor and refreshes from live state", async () => {
@@ -466,5 +468,50 @@ test("disabling is rejected while a work call is active and succeeds after it fi
     await h.commands.get("taskbus").handler("off", h.ctx);
     assert.equal(h.activeTools.includes("task_run"), false);
     assert.equal(h.widgets.has("taskbus"), false);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("/taskbus edit sends current and edited plan text to the agent", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    await h.tools.get("task_manage").execute("create", { action: "task_create", pageId: "P-1", title: "计划任务", checkpoints: [{ title: "验收", budgetSeconds: 120 }] }, undefined, undefined, h.ctx);
+    // Cancelling the editor sends nothing.
+    await h.commands.get("taskbus").handler("edit", h.ctx);
+    assert.equal(h.messages.length, 0);
+    h.edit((prefill) => `${prefill}\n- [T-9] 新任务 [pending 0/0]`);
+    await h.commands.get("taskbus").handler("edit", h.ctx);
+    const message = h.messages.at(-1)!;
+    assert.equal(message.customType, "taskbus-plan");
+    assert.equal(message.display, true);
+    assert.match(message.content, /<current>/);
+    assert.match(message.content, /<edited>/);
+    assert.match(message.content, /计划任务/);
+    assert.match(message.content, /T-9/);
+    assert.match(message.content, /pageId P-1/);
+    assert.match(message.content, /budgetSeconds/);
+    assert.match(h.notifications.at(-1)!, /sent/i);
+    // Unchanged text sends nothing.
+    h.edit((prefill) => prefill);
+    await h.commands.get("taskbus").handler("edit", h.ctx);
+    assert.match(h.notifications.at(-1)!, /unchanged/i);
+    assert.equal(h.messages.length, 1);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("/taskbus edit --file prefills from disk and a disabled taskbus blocks editing", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    writeFileSync(join(h.dir, "plan.md"), "- [T-9] 来自文件 [pending 0/0]");
+    h.edit((prefill) => `${prefill}\n- [T-8] 来自编辑 [pending 0/0]`);
+    await h.commands.get("taskbus").handler("edit --file plan.md", h.ctx);
+    assert.match(h.messages.at(-1)!.content, /来自文件/);
+    assert.match(h.messages.at(-1)!.content, /来自编辑/);
+    await h.commands.get("taskbus").handler("off", h.ctx);
+    h.edit(() => "- [T-1] 改名 [pending]");
+    await h.commands.get("taskbus").handler("edit", h.ctx);
+    assert.match(h.notifications.at(-1)!, /disabled/);
+    assert.equal(h.messages.length, 1);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });

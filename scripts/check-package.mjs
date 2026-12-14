@@ -11,7 +11,7 @@ const temp = mkdtempSync(join(tmpdir(), "taskbus-package-"));
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 function run(args, cwd) {
   return execFileSync(npm, args, {
-    cwd, encoding: "utf8", timeout: 120_000,
+    cwd, encoding: "utf8", timeout: 120_000, shell: process.platform === "win32",
     // npm publish --dry-run exports its flag to lifecycle children; this check needs a real local tarball.
     env: { ...process.env, npm_config_dry_run: "false", npm_config_audit: "false", npm_config_fund: "false" },
   });

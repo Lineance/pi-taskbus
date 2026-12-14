@@ -2,14 +2,16 @@ import { CONFIG_DIR_NAME, getAgentDir, truncateHead, type ExtensionAPI, type Ext
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { WorkRecovery } from "./recovery.ts";
+import { serializePageTree } from "./serialize.ts";
 import { createRunRenderers } from "./renderers.ts";
 import { createManageRenderers } from "./manage-renderers.ts";
 import { Attribution } from "./attribution.ts";
 import { DEFAULT_CONFIG, MAX_BUDGET_SECONDS, loadConfig } from "./config.ts";
 import { TaskStore, assertMutationSafe, countdownDeadline, countdownNow, secondsRemaining, validateBudgetSeconds, nodeState, availableWork, metrics, type Event } from "./model.ts";
-import { TIMER_TICK_MS, CountdownPrompt, TaskPanelComponent, TaskTreeComponent, newViewState, navigateTree, switchPage, overlayHeight, safeText, treeRows } from "./view.ts";
+import { TIMER_TICK_MS, CountdownPrompt, TaskPanelComponent, TaskTreeComponent, newViewState, navigateTree, selectedPage, switchPage, overlayHeight, safeText, treeRows } from "./view.ts";
 
 export const ENTRY_TYPE = "pi-taskbus.event.v1";
 const MANAGEMENT = new Set(["task_manage"]);
@@ -439,6 +441,50 @@ export default function taskbus(pi: ExtensionAPI): void {
     } });
   }
 
+  async function editPlan(args: string, ctx: ExtensionContext): Promise<void> {
+    try {
+      if (ctx.mode !== "tui" || !ctx.hasUI) { ctx.ui.notify("The task plan editor requires TUI mode", "warning"); return; }
+      if (failure) { ctx.ui.notify(`Taskbus: ${safeText(failure)}`, "error"); return; }
+      if (!store) { ctx.ui.notify("Taskbus is waiting for initialization", "warning"); return; }
+      if (!isEnabled()) { ctx.ui.notify("Taskbus is disabled; run /taskbus on before editing the plan", "warning"); return; }
+      const baseline = store;
+      const pageId = selectedPage(baseline.state, view);
+      const current = serializePageTree(baseline.state, pageId);
+      const file = args.match(/--file\s+(.+)/)?.[1]?.trim().replace(/^"(.*)"$/, "$1");
+      const prefill = file ? readFileSync(isAbsolute(file) ? file : join(ctx.cwd, file), "utf8") : current;
+      const edited = await ctx.ui.editor("Taskbus — edit the task plan; Esc cancels", prefill);
+      if (edited === undefined) return;
+      if (store !== baseline) { ctx.ui.notify("The session changed while editing; the plan was not sent", "warning"); return; }
+      if (edited.trim() === prefill.trim()) { ctx.ui.notify("Taskbus plan unchanged; nothing sent", "info"); return; }
+      const budgetNote = baseline.state.config.budgetsEnabled === false
+        ? "Budgets are disabled for this session: create checkpoints without budgetSeconds."
+        : `Every new checkpoint needs budgetSeconds (1 to ${baseline.state.config.maxBudgetSeconds}); inline numbers like 120s in the plan are hints for that value.`;
+      const content = [
+        `Apply my edited task plan to Taskbus page ${pageId} using task_manage actions, then reply with a short summary of what you applied.`,
+        "",
+        "Current tree:",
+        "<current>",
+        current,
+        "</current>",
+        "",
+        "Edited plan:",
+        "<edited>",
+        edited,
+        "</edited>",
+        "",
+        "Reconciliation rules:",
+        "- Lines kept as-is: leave those nodes alone.",
+        "- A line whose [ID] remains but whose title changed: rename that ID.",
+        "- A removed line: ignore that node with ignored=true and a short reason; nodes are never deleted, and ignored nodes never satisfy prerequisites.",
+        `- A new line without an [ID]: create it. Top-level task_create requires pageId ${pageId}; child tasks inherit their parent's page. ${budgetNote}`,
+        "- Regrouped or moved content: use checkpoint_split/task_split; deps: hints map to dependencies actions.",
+        "- Do not invent unrelated work, complete or reopen anything on your own, and prefer the least destructive action that matches the edit.",
+      ].join("\n");
+      pi.sendMessage({ customType: "taskbus-plan", content, display: true }, { triggerTurn: true });
+      ctx.ui.notify("Plan sent; the agent will reconcile the task tree", "info");
+    } catch (error) { ctx.ui.notify(`Taskbus: ${safeText((error as Error).message)}`, "warning"); }
+  }
+
   async function toggleEnabled(enabled: boolean, ctx: ExtensionContext): Promise<void> {
     try {
       if (failure) { ctx.ui.notify(`Taskbus: ${safeText(failure)}`, "error"); return; }
@@ -460,10 +506,11 @@ export default function taskbus(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand("taskbus", {
-    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus; json or history inspects data",
+    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus; edit [--file path] opens the plan in an editor; json or history inspects data",
     handler: async (args, ctx) => {
       const sub = args.trim();
       if (sub === "on" || sub === "off") { await toggleEnabled(sub === "on", ctx); return; }
+      if (sub === "edit" || sub.startsWith("edit ")) { await editPlan(sub, ctx); return; }
       if (sub === "recover") {
         if (attribution.activeTasks().length) { ctx.ui.notify("Wait for active work calls to finish before retrying recovery", "warning"); return; }
         restore(ctx);
