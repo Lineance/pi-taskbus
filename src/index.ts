@@ -74,15 +74,30 @@ export default function taskbus(pi: ExtensionAPI): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let agentRunning = false;
   const attribution = new Attribution(MANAGEMENT);
+  const isEnabled = (): boolean => store?.state.enabled !== false;
   const persist = (entry: Parameters<ExtensionAPI["appendEntry"]>[1]) => pi.appendEntry(ENTRY_TYPE, entry);
   function ready(): TaskStore {
     if (failure) throw new Error(`Taskbus initialization or persistence error: ${failure}`);
     if (!store) throw new Error("Taskbus is waiting for session initialization");
+    if (!isEnabled()) throw new Error("Taskbus is disabled; the user can re-enable it with /taskbus on");
     return store;
+  }
+  /** Keep task_manage and task_run declared exactly when the session has taskbus enabled. */
+  function syncToolVisibility(): void {
+    const names = ["task_manage", "task_run"];
+    const active = new Set(pi.getActiveTools());
+    if (names.every((name) => active.has(name) === isEnabled())) return;
+    const next = [...active].filter((name) => !names.includes(name));
+    if (isEnabled()) next.push(...names);
+    pi.setActiveTools(next);
   }
   function refresh(ctx: ExtensionContext): void {
     changed?.();
     if (ctx.mode !== "tui") return;
+    if (!isEnabled()) {
+      if (updatePanel) { ctx.ui.setWidget("taskbus", undefined); updatePanel = undefined; }
+      return;
+    }
     if (!updatePanel) {
       ctx.ui.setWidget("taskbus", (tui, theme) => {
         const panel = new TaskPanelComponent({
@@ -109,7 +124,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     announceCountdown(`${ids.join(", ")} timed out. Use task_manage budget_extend with checkpointId and budgetSeconds to resume; adding t seconds multiplies that checkpoint's confidence by 0.6^(t/900). The user can also start a forced countdown. Prerequisites still apply.`);
   }
   function expire(ctx: ExtensionContext, now = Date.now()): void {
-    if (!store || failure) return;
+    if (!store || failure || !isEnabled()) return;
     try {
       const ids = store.expire(now);
       if (ids.length) {
@@ -120,7 +135,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   }
   function schedule(ctx: ExtensionContext): void {
     clearTimeout(timer);
-    if (!store || failure || store.state.countdownsPausedAt !== undefined) return;
+    if (!store || failure || !isEnabled() || store.state.countdownsPausedAt !== undefined) return;
     let next = Infinity;
     for (const checkpoint of Object.values(store.state.checkpoints)) next = Math.min(next, countdownDeadline(checkpoint) ?? Infinity);
     if (!Number.isFinite(next)) return;
@@ -129,7 +144,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     timer.unref();
   }
   function updateCountdownClock(ctx: ExtensionContext, running: boolean, now = Date.now()): void {
-    if (!store || failure) return;
+    if (!store || failure || !isEnabled()) return;
     const paused = store.state.countdownsPausedAt !== undefined;
     try {
       if (running && paused) store.commit({ type: "countdowns_resumed" }, now);
@@ -165,6 +180,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     // A legacy or interrupted session has no idle marker; pause at its last recorded activity.
     updateCountdownClock(ctx, false, Number.isFinite(lastRecordedAt) ? Math.min(lastRecordedAt, Date.now()) : Date.now());
     if (agentRunning) updateCountdownClock(ctx, true);
+    syncToolVisibility();
     refresh(ctx);
   }
   pi.on("session_start", (_event, ctx) => { agentRunning = false; view = newViewState(); restore(ctx); });
@@ -183,6 +199,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   });
 
   pi.on("tool_call", (event, ctx) => {
+    if (!isEnabled()) return;
     expire(ctx);
     const reason = attribution.gate(event, ready().state);
     if (reason) return { block: true, reason };
@@ -204,6 +221,7 @@ export default function taskbus(pi: ExtensionAPI): void {
       }
     }
     if (!store || failure) return;
+    if (!isEnabled()) return;
     const timerNow = countdownNow(store.state, now);
     const countdowns = Object.values(store.state.checkpoints).flatMap((checkpoint) => {
       const deadline = countdownDeadline(checkpoint);
@@ -215,6 +233,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     }
   });
   pi.on("before_agent_start", (event) => {
+    if (!isEnabled()) return;
     const current = ready();
     event.systemPromptOptions.sections["taskbus"] = [
       "<taskbus>",
@@ -397,7 +416,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   }
 
   pi.registerShortcut("alt+t", { description: "Set a missing checkpoint budget or toggle its forced countdown", handler: async (ctx) => {
-    if (ctx.mode !== "tui" || !store) return;
+    if (ctx.mode !== "tui" || !store || !isEnabled()) return;
     const selected = treeRows(store.state, { ...view, query: "" }).find((row) => row.id === view.selectedId && row.kind === "checkpoint");
     await toggleCountdown(selected?.id, ctx);
   } });
@@ -407,7 +426,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     ["alt+h", "left", "Fold a resident task tree node"], ["alt+l", "right", "Unfold a resident task tree node"],
   ] as const) {
     pi.registerShortcut(key, { description, handler: async (ctx) => {
-      if (ctx.mode !== "tui" || !store) return;
+      if (ctx.mode !== "tui" || !store || !isEnabled()) return;
       navigateTree(store.state, view, action);
       refresh(ctx);
     } });
@@ -415,15 +434,37 @@ export default function taskbus(pi: ExtensionAPI): void {
 
   for (const [key, delta] of [["alt+shift+h", -1], ["alt+shift+l", 1]] as const) {
     pi.registerShortcut(key, { description: "Switch taskbus page", handler: async (ctx) => {
-      if (ctx.mode !== "tui" || !store) return;
+      if (ctx.mode !== "tui" || !store || !isEnabled()) return;
       switchPage(store.state, view, delta); refresh(ctx);
     } });
   }
 
+  async function toggleEnabled(enabled: boolean, ctx: ExtensionContext): Promise<void> {
+    try {
+      if (failure) { ctx.ui.notify(`Taskbus: ${safeText(failure)}`, "error"); return; }
+      if (!store) { ctx.ui.notify("Taskbus is waiting for initialization", "warning"); return; }
+      if (!enabled && attribution.activeTasks().length) { ctx.ui.notify("Wait for active work calls to finish before disabling Taskbus", "warning"); return; }
+      if (isEnabled() === enabled) { ctx.ui.notify(enabled ? "Taskbus is already enabled" : "Taskbus is already disabled", "info"); return; }
+      const now = Date.now();
+      // Disabling freezes running countdowns; enabling resumes them with the next agent run.
+      if (!enabled && store.state.countdownsPausedAt === undefined) store.commit({ type: "countdowns_paused" }, now);
+      store.commit({ type: "enabled_changed", enabled }, now);
+      syncToolVisibility();
+      if (enabled && agentRunning) updateCountdownClock(ctx, true);
+      schedule(ctx);
+      refresh(ctx);
+      ctx.ui.notify(enabled
+        ? "Taskbus enabled; task_manage and task_run are declared to the model again"
+        : "Taskbus disabled; work tools are released, the tree is hidden and countdowns are frozen. Use /taskbus on to re-enable.", "info");
+    } catch (error) { ctx.ui.notify(`Taskbus: ${safeText((error as Error).message)}`, "warning"); }
+  }
+
   pi.registerCommand("taskbus", {
-    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus json or history inspects data",
+    description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus; json or history inspects data",
     handler: async (args, ctx) => {
-      if (args.trim() === "recover") {
+      const sub = args.trim();
+      if (sub === "on" || sub === "off") { await toggleEnabled(sub === "on", ctx); return; }
+      if (sub === "recover") {
         if (attribution.activeTasks().length) { ctx.ui.notify("Wait for active work calls to finish before retrying recovery", "warning"); return; }
         restore(ctx);
         if (!failure) ctx.ui.notify("Taskbus work accounting recovered", "info");

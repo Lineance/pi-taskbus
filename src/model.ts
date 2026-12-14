@@ -50,6 +50,7 @@ export interface State {
   version: 1;
   revision: number;
   countdownsPausedAt?: number;
+  enabled?: boolean;
   config: TaskbusConfig;
   roots: string[];
   pages: Page[];
@@ -78,6 +79,7 @@ export type Event =
   | { type: "checkpoint_budget_set"; id: string; budgetSeconds: number }
   | { type: "checkpoint_budget_extended"; id: string; budgetSeconds: number }
   | { type: "budget_started"; id: string }
+  | { type: "enabled_changed"; enabled: boolean }
   | { type: "forced_countdown_started"; id: string; seconds: number }
   | { type: "forced_countdown_cancelled"; id: string }
   | { type: "checkpoints_expired"; ids: string[] }
@@ -236,6 +238,10 @@ export function transition(previous: State, event: Event, semantics: JournalSema
     case "initialized": {
       if (state.revision !== 0) throw new Error("Session is already initialized");
       state.config = validateConfig(event.config);
+      break;
+    }
+    case "enabled_changed": {
+      state.enabled = event.enabled;
       break;
     }
     case "page_created": {

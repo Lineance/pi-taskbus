@@ -23,6 +23,7 @@ function harness() {
   const widgetCalls: { key: string; placement?: string }[] = [];
   const messages: { content: string; display: boolean }[] = [];
   const notifications: string[] = [];
+  const activeTools: string[] = ["read", "task_manage", "task_run"];
   let promptAnswer: string | undefined;
   let interactTree: ((component: any) => void | Promise<void>) | undefined;
   let requestedRenders = 0;
@@ -39,6 +40,8 @@ function harness() {
       if (branch !== all) branch.push(entry);
     },
     getAllTools: () => [{ name: "read", exposure: "direct", parameters: {}, description: "Read" }],
+    getActiveTools: () => [...activeTools],
+    setActiveTools: (names: string[]) => { activeTools.splice(0, activeTools.length, ...names); },
     sendMessage: (message: (typeof messages)[number]) => { messages.push(message); },
   } as unknown as ExtensionAPI;
   const sessionId = randomUUID();
@@ -76,7 +79,7 @@ function harness() {
     },
   };
   taskbus(pi);
-  return { dir, all, ctx, handlers, tools, commands, shortcuts, widgets, widgetCalls, messages, notifications, answer: (value?: string) => { promptAnswer = value; }, interact: (fn: typeof interactTree) => { interactTree = fn; }, renders: () => requestedRenders, setBranch: (value: typeof all) => { branch = value; }, fail: (value: boolean) => { appendFails = value; } };
+  return { dir, all, ctx, handlers, tools, commands, shortcuts, widgets, widgetCalls, messages, notifications, activeTools, answer: (value?: string) => { promptAnswer = value; }, interact: (fn: typeof interactTree) => { interactTree = fn; }, renders: () => requestedRenders, setBranch: (value: typeof all) => { branch = value; }, fail: (value: boolean) => { appendFails = value; } };
 }
 
 test("resident task tree installs once above editor and refreshes from live state", async () => {
@@ -408,4 +411,60 @@ test("running gateway reserves upstream evidence while unrelated pages remain wr
     const list = (await manage({ action: "list" })).details;
     assert.equal(list.tasks.find((item: any) => item.id === "T-2").state.dirty, true);
   } finally { rmSync(h.dir, { recursive: true }); }
+});
+
+test("taskbus off releases tools and gate and freezes countdowns; on restores everything", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "开关任务", checkpoints: [{ title: "验收", budgetSeconds: 120 }] });
+    assert.ok(h.activeTools.includes("task_run"));
+    await h.commands.get("taskbus").handler("off", h.ctx);
+    assert.equal(h.activeTools.includes("task_manage"), false);
+    assert.equal(h.activeTools.includes("task_run"), false);
+    assert.equal(h.widgets.has("taskbus"), false);
+    assert.match(h.notifications.at(-1)!, /disabled/);
+    await assert.rejects(() => manage({ action: "list" }), /disabled/);
+    assert.equal(h.handlers.get("tool_call")!({ toolName: "read", toolCallId: "direct" }, h.ctx), undefined);
+    const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+    h.handlers.get("before_agent_start")!(prompt, h.ctx);
+    assert.equal("taskbus" in prompt.systemPromptOptions.sections, false);
+    assert.ok(h.all.some((entry) => entry.data.event.type === "enabled_changed"));
+    const replay = TaskStore.restore(h.all.map((entry) => entry.data), DEFAULT_CONFIG, () => {});
+    assert.equal(replay.state.enabled, false);
+    h.handlers.get("session_tree")!({}, h.ctx);
+    assert.equal(h.widgets.has("taskbus"), false);
+    await h.commands.get("taskbus").handler("on", h.ctx);
+    assert.deepEqual(h.activeTools.filter((name) => name === "task_manage" || name === "task_run").sort(), ["task_manage", "task_run"]);
+    assert.ok(h.widgets.has("taskbus"));
+    const restoredPrompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+    h.handlers.get("before_agent_start")!(restoredPrompt, h.ctx);
+    assert.match(restoredPrompt.systemPromptOptions.sections.taskbus, /task_run/);
+    await h.commands.get("taskbus").handler("on", h.ctx);
+    assert.match(h.notifications.at(-1)!, /already enabled/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("disabling is rejected while a work call is active and succeeds after it finishes", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    h.handlers.get("agent_start")!({}, h.ctx);
+    await h.tools.get("task_manage").execute("create", { action: "task_create", pageId: "P-1", title: "进行中", checkpoints: [{ title: "验收", budgetSeconds: 120 }] }, undefined, undefined, h.ctx);
+    let release: (() => void) | undefined;
+    h.ctx.executeTool = () => new Promise((resolve) => {
+      release = () => resolve({ result: { content: [{ type: "text", text: "ok" }], details: {} }, isError: false });
+    });
+    const run = h.tools.get("task_run").execute("root", { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: {} }, undefined, undefined, h.ctx);
+    await h.commands.get("taskbus").handler("off", h.ctx);
+    assert.match(h.notifications.at(-1)!, /active work/i);
+    assert.equal(h.activeTools.includes("task_run"), true);
+    assert.equal(h.widgets.has("taskbus"), true);
+    release!();
+    await run;
+    await h.commands.get("taskbus").handler("off", h.ctx);
+    assert.equal(h.activeTools.includes("task_run"), false);
+    assert.equal(h.widgets.has("taskbus"), false);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });

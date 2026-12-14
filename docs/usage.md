@@ -17,7 +17,13 @@ In the full tree, use `/` to search and `c` to clear the search, `Enter` to togg
 
 Both views use `←S:CP-1` for strict prerequisites and `←s:T-1` for soft prerequisites. A `^` indicates an inherited prerequisite. Narrow rows can show a count instead. Details list the relevant page, state, and blocker reasons.
 
+The shortcut rows above also apply while Taskbus is enabled; `/taskbus off` removes the resident tree and ignores the shortcuts until `/taskbus on`.
+
 Run `/taskbus json` to inspect state, `/taskbus history` to inspect recent events, and `/taskbus recover` to retry pending accounting after resolving a persistence error.
+
+## Enabling and disabling
+
+`/taskbus off` fully disables Taskbus for the current session branch: work tools are released from the `task_run` gateway, `task_manage` and `task_run` are no longer declared to the model, the resident tree and shortcuts disappear, and countdowns freeze. `/taskbus on` restores all of it. The toggle is recorded as a session event, so it survives branch switches and replays. Disabling is rejected while a `task_run` call is still active. Disabling on one branch does not affect siblings.
 
 ## Countdown controls
 
