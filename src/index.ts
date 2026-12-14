@@ -305,6 +305,8 @@ export default function taskbus(pi: ExtensionAPI): void {
       return;
     }
     const current = ready();
+    // Metrics live in a display:false message instead of the system section so the section stays byte-identical across turns (prompt-cache friendly).
+    pi.sendMessage({ customType: "taskbus-countdown", content: `Taskbus summary: ${JSON.stringify(metrics(current.state))}`, display: false }, { triggerTurn: false });
     event.systemPromptOptions.sections["taskbus"] = [
       "<taskbus>",
       "Work runs only through task_run({taskId, checkpointId, tool, args}) on a leaf task's pending checkpoint; plan with task_manage first and pass args in the target tool's own schema (task_manage tools(query) lists schemas and guidelines).",
@@ -318,7 +320,6 @@ export default function taskbus(pi: ExtensionAPI): void {
       "Complete checkpoints with a result summary. Confidence falls with counted work; act on split reminders.",
       "Requirements {tool, contains?, minCalls?, expectSuccess?} gate completion on the attributed call log; set them at creation or with the requirements action; if rejected, run the matching work via task_run. Declare requirements only for objective acceptance commands or required reading.",
       "Submit task mutations and task_run in separate rounds and wait for returned IDs. Subagent delegations count once; nested calls inherit attribution automatically.",
-      `Current summary: ${JSON.stringify(metrics(current.state))}.`,
       "</taskbus>",
     ].join("\n");
   });

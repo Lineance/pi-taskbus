@@ -169,11 +169,11 @@ export function changeBars(history: readonly Envelope[], rows: TreeRow[]): Map<s
   for (const [id, stat] of map) if (!stat.added && !stat.removed) map.delete(id);
   return map;
 }
-/** Git-diffstat-style proportional bar, capped at eight characters. */
+/** Git-diffstat-style bar: log-scaled width (1–8) reflecting change size, split proportionally like git. */
 export function changeBar(stat: ChangeStat, theme: Theme): string {
   const total = stat.added + stat.removed;
   if (!total) return "";
-  const width = 8;
+  const width = Math.min(8, Math.ceil(Math.log2(total + 1)) + 1);
   let plus = Math.min(width, Math.max(stat.added ? 1 : 0, Math.round((stat.added / total) * width)));
   if (stat.removed && width - plus < 1) plus = width - 1;
   const minus = stat.removed ? Math.max(1, width - plus) : 0;
@@ -268,7 +268,8 @@ export function rowLine(state: State, row: TreeRow, view: ViewState, theme: Them
   const indent = "  ".repeat(Math.min(row.depth, Math.max(0, Math.floor(width / 6))));
   const titleColor = "text";
   const bar = checkpoint && changes?.get(row.id);
-  const title = `${marker} ${indent}${statusStyle(status)} ${(selected ? roleColor(theme, "focus", row.id) : theme.fg("muted", row.id))} ${dependencyText}${theme.fg(titleColor, safeText((checkpoint ?? task)!.title))}${bar ? " " + changeBar(bar, theme) : ""}`;
+  const barText = bar ? `${changeBar(bar, theme)} ${bar.added + bar.removed}` : "";
+  const title = `${marker} ${indent}${statusStyle(status)} ${(selected ? roleColor(theme, "focus", row.id) : theme.fg("muted", row.id))} ${dependencyText}${theme.fg(titleColor, safeText((checkpoint ?? task)!.title))}${barText ? " " + theme.fg("muted", barText) : ""}`;
   const scoreText = theme.fg(scoreColor, `C:${percent(score).padEnd(4)}`);
   const identity = checkpoint ? checkpointStatusLabel(checkpoint, semantic) : "";
   const statusText = checkpoint

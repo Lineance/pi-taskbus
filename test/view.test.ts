@@ -4,7 +4,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, compositeTuiLine, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { TaskStore } from "../src/model.ts";
-import { changeBars, TaskPanelComponent, TaskTreeComponent, newViewState, overlayHeight, rowLine, safeText, treeRows } from "../src/view.ts";
+import { changeBar, changeBars, TaskPanelComponent, TaskTreeComponent, newViewState, overlayHeight, rowLine, safeText, treeRows } from "../src/view.ts";
 import type { Envelope } from "../src/model.ts";
 
 const palette: Record<string, number> = { error: 31, warning: 33, success: 32, accent: 36, muted: 90, dim: 90, text: 37 };
@@ -363,9 +363,13 @@ test("rows show a proportional change bar for checkpoints with line counts", () 
   const bars = changeBars(history, [row]);
   assert.deepEqual(bars.get("CP-2"), { added: 30, removed: 6 });
   const line = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, bars);
-  assert.match(line, /\+{7}\x1b\[39m\x1b\[31m-/);
+  assert.match(line, /\+{6}\x1b\[39m\x1b\[31m-\x1b\[39m 36/);
   const plain = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, new Map());
   assert.equal(plain.includes("++"), false, "no bar without recorded changes");
+  // Log-scaled width grows with the change size and caps at eight characters.
+  assert.equal(stripTerminalSequences(changeBar({ added: 1, removed: 0 }, theme)).length, 2);
+  assert.equal(stripTerminalSequences(changeBar({ added: 15, removed: 1 }, theme)).length <= 8, true);
+  assert.equal(stripTerminalSequences(changeBar({ added: 20_000, removed: 100 }, theme)).length, 8);
 });
 
 test("details render readable event summaries instead of raw JSON", () => {

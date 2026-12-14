@@ -540,6 +540,25 @@ test("/taskbus argument completions list subcommands and the --file switch", () 
   } finally { rmSync(h.dir, { recursive: true }); }
 });
 
+test("the on-state prompt section stays constant and metrics arrive as a hidden message", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    const promptOf = () => {
+      const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+      h.handlers.get("before_agent_start")!(prompt, h.ctx);
+      return prompt.systemPromptOptions.sections.taskbus as string;
+    };
+    const before = promptOf();
+    await manage({ action: "task_create", pageId: "P-1", title: "任务", checkpoints: [{ title: "验收", budgetSeconds: 60 }] });
+    const after = promptOf();
+    assert.equal(after, before, "section is byte-identical across state changes");
+    const metricsMessages = h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false && m.content.startsWith("Taskbus summary:"));
+    assert.equal(metricsMessages.length, 2);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
 test("the system prompt adapts to time budgets being disabled", () => {
   const h = harness();
   try {
