@@ -250,19 +250,18 @@ export default function taskbus(pi: ExtensionAPI): void {
     const current = ready();
     event.systemPromptOptions.sections["taskbus"] = [
       "<taskbus>",
-      "All work tools must run through task_run with an explicit leaf taskId and pending checkpointId. Create tasks and acceptance checkpoints using task_manage first.",
-      "Use task_manage pages/page_create to organize pages. Top-level task_create requires pageId; children inherit their page. Use list/available/history/tools for inspection, and task_create/checkpoint_add/rename/complete/reopen/ignore/dependencies/refresh/checkpoint_split/task_split for management.",
-      "task_run executes the named tool with that tool's own argument schema. Inspect schemas and promptGuidelines with task_manage tools(query), and follow the target tool's guidelines when filling args. Nested tool calls inherit the attribution automatically; do nothing extra for them.",
-      "Strict prerequisites must stay certain and be clean certainly done before execution; soft prerequisites must stay nonignored and be clean done. Ancestor task prerequisites also gate descendants. Ignore retains records; dirty requires per-node refresh with a summary and explicit keep/reopen for done checkpoints. Use available(includeBlocked:true) for actionable blockers. Split archives old checkpoints and retains dependency edges until explicitly repaired.",
+      "Work runs only through task_run({taskId, checkpointId, tool, args}) on a leaf task's pending checkpoint; plan with task_manage first and pass args in the target tool's own schema (task_manage tools(query) lists schemas and guidelines).",
+      "Top-level task_create requires pageId; child tasks inherit their parent's page.",
+      "Prerequisites gate execution: strict must be cleanly certainly done, soft cleanly done; dirty nodes require refresh before dependents can run. Use available(includeBlocked:true) for actionable blockers.",
       ...(current.state.config.budgetsEnabled === false ? [
         "Time budgets are disabled for this session: checkpoints are created without budgetSeconds, no countdowns or timeouts are scheduled, and budget_set/budget_extend are unavailable. Confidence still decays with counted work, and a user-forced countdown (t / Alt+t) still applies where it is set.",
       ] : [
         `Supply a budgetSeconds from 1 to ${current.state.config.maxBudgetSeconds} for each new checkpoint, split part, or legacy budget_set. Choose a smaller scope or split the work if it needs more time. The first admitted task_run starts the initial budget. Initial budget allocation leaves confidence unchanged. After timeout, budget_extend(checkpointId,budgetSeconds) allocates an additional 1–${current.state.config.maxBudgetSeconds}s and multiplies confidence by 0.6^(added seconds/900). Countdowns consume time during agent runs, including model requests and tool calls, and pause while idle. Users can also set a forced countdown with t / Alt+t. Prerequisites still apply.`,
       ]),
-      "Low confidence suggests a checkpoint may hide untracked work. Refine tracking when reminded; splitting preserves and distributes historical effort. Include a result summary when completing checkpoints.",
-      "Tasks and checkpoints accept an optional verify rule: {tool, contains?, minCalls?, expectSuccess?} matched against the attributed call log (tool equality, argument summary substring, call count, and success). Completing a gated checkpoint, or the last checkpoint of a task whose verify is unsatisfied, is rejected with the unmet rules; run the matching work through task_run first. Declare verify when an objective acceptance command or required reading exists; omit it rather than inventing token rules. It guards against forgetting, not deception.",
-      "Independent subagents count only the delegation call; in-process nested tools inherit attribution. Submit task mutations and task_run in separate rounds, waiting for returned IDs before using them.",
-      `Current summary: ${JSON.stringify(metrics(current.state))}. Use task_manage list to inspect the task tree.`,
+      "Complete checkpoints with a result summary. Confidence falls with counted work; act on split reminders.",
+      "verify rules {tool, contains?, minCalls?, expectSuccess?} gate completion on the attributed call log; if rejected, run the matching work via task_run. Declare verify only for objective acceptance commands or required reading.",
+      "Submit task mutations and task_run in separate rounds and wait for returned IDs. Subagent delegations count once; nested calls inherit attribution automatically.",
+      `Current summary: ${JSON.stringify(metrics(current.state))}.`,
       "</taskbus>",
     ].join("\n");
   });
