@@ -251,6 +251,9 @@ export default function taskbus(pi: ExtensionAPI): void {
 
   pi.on("tool_call", (event, ctx) => {
     if (!isEnabled()) return;
+    // Subagent sessions with restricted tool allowlists never declare task_run;
+    // stand the gateway down there instead of bricking their tools.
+    if (!pi.getActiveTools().includes("task_run")) return;
     expire(ctx);
     const reason = attribution.gate(event, ready().state);
     if (reason) return { block: true, reason };

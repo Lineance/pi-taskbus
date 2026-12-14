@@ -646,3 +646,16 @@ test("disabling reports leaves only timeout notices", async () => {
     assert.equal(h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false).length, 0);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });
+
+test("the gateway stands down when task_run is not declared to the session model", async () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    // Subagent-style allowlist: task_run absent from the active set.
+    h.activeTools.splice(0, h.activeTools.length, "read", "grep");
+    const event = { toolCallId: "free", toolName: "read", input: {} };
+    assert.equal(h.handlers.get("tool_call")!(event, h.ctx), undefined);
+    h.activeTools.push("task_run");
+    assert.match(h.handlers.get("tool_call")!({ ...event, toolCallId: "gated" }, h.ctx)!.reason, /task_run/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
