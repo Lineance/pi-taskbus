@@ -47,10 +47,22 @@ test("checkpoint-level verify gates that checkpoint alone", () => {
   assert.ok(final.notices.some((notice) => /T-1 completed without machine-checked evidence/.test(notice)));
 });
 
-test("completing without any verify anywhere emits one soft notice", () => {
+test("the unverified-completion notice appears only once the session uses requirements", () => {
   const { store } = setup();
-  assert.equal(store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "x" }).notices.some((notice) => /machine-checked/.test(notice)), false);
-  assert.ok(store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "y" }).notices.some((notice) => /T-1 completed without machine-checked evidence/.test(notice)));
+  // Sessions without any verify declaration keep the original silent behavior.
+  const silent = store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "x" });
+  assert.equal(silent.notices.some((notice) => /machine-checked/.test(notice)), false);
+  const last = store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "y" });
+  assert.equal(last.notices.some((notice) => /machine-checked/.test(notice)), false);
+  // Once requirements exist anywhere, completing an unverified task gets the nudge.
+  store.commit({ type: "task_created", pageId: "P-1", title: "验证任务", verify: { tool: "bash", contains: "lint" }, checkpoints: [{ title: "跑 lint", budgetSeconds: 60 }] });
+  store.commit({ type: "checkpoint_reopened", id: "CP-1", reason: "复查" });
+  const after = store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "复查完" });
+  assert.ok(after.notices.some((notice) => /T-1 completed without machine-checked evidence/.test(notice)));
+  // ...while the gated task itself stays silent beyond its own gate.
+  call(store, "bash", "run lint", false, "CP-3", undefined, "T-2");
+  const gatedDone = store.commit({ type: "checkpoint_completed", id: "CP-3", summary: "lint 通过" });
+  assert.equal(gatedDone.notices.some((notice) => /machine-checked/.test(notice)), false);
 });
 
 test("after task_split the branch task's verify binds the whole subtree", () => {

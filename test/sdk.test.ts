@@ -79,7 +79,7 @@ test("real Pi SDK enforces attribution and executes built-in and nested tools of
     let sawCountdownsBetweenTurns = false;
     session.agent.streamFunction = (_model, context) => {
       const transcript = JSON.stringify(context.messages);
-      if (transcript.includes("Taskbus countdowns after task_run:")) sawCountdownsBetweenTurns = true;
+      if (transcript.includes("Taskbus countdowns after ")) sawCountdownsBetweenTurns = true;
       const content = responses.shift();
       assert.ok(content, "unexpected model request");
       const message: AssistantMessage = { role: "assistant", content: content.length ? content : [{ type: "text", text: "完成" }], api: "anthropic-messages", provider: "anthropic", model: model.id, usage: structuredClone(zeroUsage), stopReason: content.length ? "toolUse" : "stop", timestamp: Date.now() };

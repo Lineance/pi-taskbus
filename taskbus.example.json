@@ -4,6 +4,7 @@
   "maxBudgetSeconds": 300,
   "reminderEvery": 5,
   "budgetsEnabled": true,
+  "countdownReports": 1,
   "thresholds": [
     {
       "id": "review",

@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -285,6 +285,9 @@ test("first admitted gateway starts the budget and in-flight work is audited aft
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   const h = harness();
   try {
+    // Per-call reports keep the timing assertions below meaningful.
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ countdownReports: 1 }));
     h.handlers.get("session_start")!({}, h.ctx);
     const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
     await assert.rejects(() => manage({ action: "task_create", pageId: "P-1", title: "Invalid", checkpoints: [{ title: "Missing budget" }] }), /budgetSeconds/);
@@ -548,5 +551,98 @@ test("the system prompt adapts to time budgets being disabled", () => {
     assert.match(section, /budget_set\/budget_extend are unavailable/);
     // The verify section still applies.
     assert.match(section, /verify rule/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
+
+test("countdown reports follow threshold crossings when configured", async () => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ countdownReports: [30, 10] }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "报告任务", checkpoints: [{ title: "验收", budgetSeconds: 100 }] });
+    h.handlers.get("agent_start")!({}, h.ctx);
+    h.ctx.executeTool = async () => {
+      const event = { toolCallId: "leaf", parentToolCallId: "x", toolName: "read", input: {} };
+      h.handlers.get("tool_call")!(event, h.ctx);
+      h.handlers.get("tool_result")!(event, h.ctx);
+      h.handlers.get("tool_execution_end")!({ ...event, isError: false }, h.ctx);
+      return { result: { content: [{ type: "text", text: "ok" }], details: {} }, isError: false };
+    };
+    const run = (callId: string) => h.tools.get("task_run").execute(callId, { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: {} }, undefined, undefined, h.ctx);
+    const reports = () => h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false).map((m) => m.content);
+    await run("r1");
+    assert.equal(reports().length, 1, "first sight after budget start");
+    assert.match(reports()[0], /after read: CP-1 100s/);
+    mock.timers.tick(20_000);
+    await run("r2");
+    assert.equal(reports().length, 1, "80% remaining stays silent");
+    mock.timers.tick(50_000);
+    await run("r3");
+    assert.equal(reports().length, 2);
+    assert.match(reports().at(-1)!, /CP-1 30s \(crossed 30%\)/);
+    mock.timers.tick(5_000);
+    await run("r4");
+    assert.equal(reports().length, 2, "25% remaining stays silent");
+    mock.timers.tick(15_000);
+    await run("r5");
+    assert.equal(reports().length, 3);
+    assert.match(reports().at(-1)!, /CP-1 10s \(crossed 10%, 30%\)/.source ? /crossed 10%/ : /crossed/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); mock.timers.reset(); rmSync(h.dir, { recursive: true }); }
+});
+
+test("countdownReports interval summarizes every N attributed calls", async () => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ countdownReports: 2 }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "间隔任务", checkpoints: [{ title: "验收", budgetSeconds: 300 }] });
+    h.handlers.get("agent_start")!({}, h.ctx);
+    h.ctx.executeTool = async () => {
+      const event = { toolCallId: "leaf", parentToolCallId: "x", toolName: "read", input: {} };
+      h.handlers.get("tool_call")!(event, h.ctx);
+      h.handlers.get("tool_result")!(event, h.ctx);
+      h.handlers.get("tool_execution_end")!({ ...event, isError: false }, h.ctx);
+      return { result: { content: [{ type: "text", text: "ok" }], details: {} }, isError: false };
+    };
+    const run = (callId: string) => h.tools.get("task_run").execute(callId, { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: {} }, undefined, undefined, h.ctx);
+    const reports = () => h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false);
+    await run("r1");
+    assert.equal(reports().length, 0, "first call only counts");
+    await run("r2");
+    assert.equal(reports().length, 1);
+    assert.match(reports()[0].content, /CP-1 300s/);
+    await run("r3");
+    assert.equal(reports().length, 1);
+    await run("r4");
+    assert.equal(reports().length, 2);
+    mock.timers.tick(5000);
+    await run("r5");
+    assert.equal(reports().length, 2);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); mock.timers.reset(); rmSync(h.dir, { recursive: true }); }
+});
+
+test("disabling reports leaves only timeout notices", async () => {
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ countdownReports: [] }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "静默任务", checkpoints: [{ title: "验收", budgetSeconds: 100 }] });
+    h.ctx.executeTool = async () => {
+      const event = { toolCallId: "leaf", parentToolCallId: "x", toolName: "read", input: {} };
+      h.handlers.get("tool_call")!(event, h.ctx);
+      h.handlers.get("tool_result")!(event, h.ctx);
+      h.handlers.get("tool_execution_end")!({ ...event, isError: false }, h.ctx);
+      return { result: { content: [{ type: "text", text: "ok" }], details: {} }, isError: false };
+    };
+    await h.tools.get("task_run").execute("root", { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: {} }, undefined, undefined, h.ctx);
+    assert.equal(h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false).length, 0);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });

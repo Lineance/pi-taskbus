@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+New `countdownReports` setting keeps per-call countdown summaries as the default (`1`) and adds opt-in throttling: an array such as `[30, 10]` fires only when a running checkpoint's remaining share crosses a configured threshold (merged when several fall in one call), a number summarizes every N attributed calls instead, and an empty array disables them. Threshold and interval modes add a first-sight report after budget or forced-countdown starts and after session restores. Timeout notices are unaffected.
+
 Tasks and checkpoints accept optional `verify` requirement rules over the attributed call log — `{tool, contains?, minCalls?, expectSuccess?}`. Completing a gated checkpoint, or the final checkpoint of a task whose rules are unsatisfied, is rejected with the missing evidence listed; completions without any rule emit a one-time unverified notice. Splits drop checkpoint rules unless a part declares its own, and branch tasks keep their rules over the whole subtree after task_split.
 
 Attributed work calls now retain an argument summary and, for mutating tools, the touched file path in the session journal. `task_manage` gained `calls(taskId?,checkpointId?,limit?)` for the attributed call log and `changes(taskId?,checkpointId?)` for per-checkpoint file changes; completing a checkpoint reports its change set. Unverified-completion notices, requirement rules and gating arrive in the next change. The taskbus system-prompt section describes time budgets only when `budgetsEnabled` is on, and otherwise explains the optional-budget behavior.

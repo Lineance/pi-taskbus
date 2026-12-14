@@ -124,6 +124,42 @@ export default function taskbus(pi: ExtensionAPI): void {
     }
     updatePanel?.();
   }
+  /** Last reported remaining share per checkpoint; memory-only, reset on session restore. */
+  const reportedShares = new Map<string, number>();
+  let callsSinceReport = 0;
+  function countdownReport(toolName: string, now: number): void {
+    if (!store || failure || !isEnabled()) return;
+    const setting = store.state.config.countdownReports;
+    const timerNow = countdownNow(store.state, now);
+    const running = Object.values(store.state.checkpoints).filter((checkpoint) => countdownDeadline(checkpoint) !== undefined);
+    if (!running.length) return;
+    if (typeof setting === "number") {
+      // Interval mode: summarize every N attributed calls with running countdowns.
+      callsSinceReport++;
+      if (callsSinceReport < setting) return;
+      callsSinceReport = 0;
+      const parts = running.map((checkpoint) => `${checkpoint.id} ${secondsRemaining(countdownDeadline(checkpoint)!, timerNow)}s${checkpoint.forcedCountdown ? " (forced)" : ""}`);
+      pi.sendMessage({ customType: "taskbus-countdown", content: `Taskbus countdowns after ${toolName}: ${parts.join(", ")}`, display: false }, { triggerTurn: false });
+      return;
+    }
+    if (!setting.length) return;
+    // Threshold mode: report the first sight after a restore or budget start, then level crossings.
+    const parts: string[] = [];
+    for (const checkpoint of running) {
+      const deadline = countdownDeadline(checkpoint)!;
+      const total = checkpoint.forcedCountdown?.seconds ?? (checkpoint.budgetSeconds !== undefined ? checkpoint.budgetSeconds + (checkpoint.extraBudgetSeconds ?? 0) : undefined);
+      const remaining = secondsRemaining(deadline, timerNow);
+      const share = total !== undefined && total > 0 ? remaining / total : 1;
+      const last = reportedShares.get(checkpoint.id);
+      const crossed = last === undefined ? [] : setting.filter((level) => share <= level / 100 && last > level / 100);
+      if (last !== undefined && !crossed.length) continue;
+      const note = crossed.length ? ` (crossed ${crossed.map((level) => `${level}%`).join(", ")})` : "";
+      parts.push(`${checkpoint.id} ${remaining}s${checkpoint.forcedCountdown ? " (forced)" : ""}${note}`);
+      reportedShares.set(checkpoint.id, share);
+    }
+    if (!parts.length) return;
+    pi.sendMessage({ customType: "taskbus-countdown", content: `Taskbus countdowns after ${toolName}: ${parts.join(", ")}`, display: false }, { triggerTurn: false });
+  }
   function trackingFailed(ctx: ExtensionContext, error: unknown): void {
     failure = (error as Error).message;
     clearTimeout(timer);
@@ -173,6 +209,8 @@ export default function taskbus(pi: ExtensionAPI): void {
   function restore(ctx: ExtensionContext): void {
     clearTimeout(timer);
     attribution.clear();
+    reportedShares.clear();
+    callsSinceReport = 0;
     failure = undefined;
     let lastRecordedAt = NaN;
     try {
@@ -235,15 +273,8 @@ export default function taskbus(pi: ExtensionAPI): void {
     }
     if (!store || failure) return;
     if (!isEnabled()) return;
-    const timerNow = countdownNow(store.state, now);
-    const countdowns = Object.values(store.state.checkpoints).flatMap((checkpoint) => {
-      const deadline = countdownDeadline(checkpoint);
-      return deadline === undefined ? [] : [`${checkpoint.id} ${secondsRemaining(deadline, timerNow)}s${checkpoint.forcedCountdown ? " (forced)" : ""}`];
-    });
-    if (countdowns.length) {
-      // Pi delivers these after the turn's tool results, preserving tool-call message order.
-      pi.sendMessage({ customType: "taskbus-countdown", content: `Taskbus countdowns after ${event.toolName}: ${countdowns.join(", ")}`, display: false }, { triggerTurn: false });
-    }
+    // Pi delivers these after the turn's tool results, preserving tool-call message order.
+    countdownReport(event.toolName, now);
   });
   pi.on("before_agent_start", (event) => {
     if (!isEnabled()) return;
@@ -339,7 +370,11 @@ export default function taskbus(pi: ExtensionAPI): void {
       schedule(ctx);
       refresh(ctx);
       const payload: Record<string, unknown> = { revision: current.state.revision, ids: result.ids, notices: result.notices, metrics: metrics(current.state) };
-      if (params.action === "complete") payload.changes = checkpointChanges(current.history, current.state, { checkpointId: params.checkpointId });
+      if (params.action === "complete") {
+        // Sessions without recorded file changes keep the original result shape.
+        const changes = checkpointChanges(current.history, current.state, { checkpointId: params.checkpointId });
+        if (changes.length) payload.changes = changes;
+      }
       return jsonResult(payload);
     },
     ...createManageRenderers(),
@@ -373,6 +408,7 @@ export default function taskbus(pi: ExtensionAPI): void {
         if (checkpoint.budgetSeconds !== undefined && checkpoint.budgetDeadline === undefined) {
           try { current.commit({ type: "budget_started", id: checkpoint.id }, now); }
           catch (error) { trackingFailed(ctx, error); throw error; }
+          reportedShares.delete(params.checkpointId);
           schedule(ctx);
         }
         refresh(ctx);
@@ -431,6 +467,7 @@ export default function taskbus(pi: ExtensionAPI): void {
           target.commit(change, confirmedAt);
           ctx.ui.notify(`${checkpoint.id} time budget set to ${seconds}s`, "info");
         } else {
+          reportedShares.delete(checkpoint.id);
           target.commit({ type: "forced_countdown_started", id: checkpoint.id, seconds }, confirmedAt);
           announceCountdown(`${checkpoint.id} set a ${seconds}s forced countdown. ${target.state.countdownsPausedAt === undefined ? "Countdown started." : "Countdown resumes when the agent starts."} Prerequisites still apply.`);
         }

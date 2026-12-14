@@ -103,6 +103,10 @@ A prerequisite is an object such as `{ "id": "T-1", "kind": "strict" }`; `kind` 
 
 Checkpoint splits use at least two parts, each with `title` and `budgetSeconds`. Supply `share` for every part to distribute historical effort proportionally, or omit every share for an even split. Parts inherit the original prerequisites unless `dependencies` is provided. A task split uses at least two groups with `title`, `checkpointIds`, and optional `dependencies`.
 
+## Countdown report frequency
+
+`countdownReports` controls the after-call countdown summaries injected for the agent. The default `1` reports after every attributed call — the original behavior. Set an array such as `[30, 10]` to report only when a running checkpoint's remaining share of its allocation crosses 30% or 10% (several thresholds crossed in one call are merged into one message), a number such as `5` to summarize every 5th attributed call, or `[]` to disable the summaries. Threshold and interval modes also report a first sight after each budget start, forced countdown start, or session restore. Timeout notices are unaffected.
+
 ## Configuration
 
 Taskbus merges defaults, `<Pi agent dir>/taskbus.json` (usually `~/.pi/agent/taskbus.json`), and a trusted project’s `.pi/taskbus.json`, in that order. Scalar settings merge individually; `thresholds` replaces the entire array. Each session saves its effective configuration. For example, set this before starting a new session to allow longer checkpoint budgets:

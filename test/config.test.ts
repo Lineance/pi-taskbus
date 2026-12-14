@@ -48,3 +48,18 @@ test("budgetsEnabled defaults to true, merges as scalar and rejects non-boolean 
     assert.throws(() => mergeConfig(DEFAULT_CONFIG, { budgetsEnabled }), /budgetsEnabled/);
   }
 });
+
+test("countdownReports accepts threshold arrays, call intervals and merges as scalar", () => {
+  assert.equal(DEFAULT_CONFIG.countdownReports, 1);
+  assert.deepEqual(mergeConfig(DEFAULT_CONFIG, { countdownReports: [10, 50, 30] }).countdownReports, [50, 30, 10]);
+  assert.deepEqual(mergeConfig(DEFAULT_CONFIG, { countdownReports: [] }).countdownReports, []);
+  assert.equal(mergeConfig(DEFAULT_CONFIG, { countdownReports: 5 }).countdownReports, 5);
+  assert.equal(mergeConfig(mergeConfig(DEFAULT_CONFIG, { countdownReports: 5 }), { decay: 0.9 }).countdownReports, 5);
+  for (const bad of [[0], [100], ["x" as never], [30, 30], Array.from({ length: 11 }, (_, i) => i + 1)]) {
+    assert.throws(() => mergeConfig(DEFAULT_CONFIG, { countdownReports: bad }), /countdownReports/);
+  }
+  for (const bad of [0, -1, 2.5, 1001]) {
+    assert.throws(() => mergeConfig(DEFAULT_CONFIG, { countdownReports: bad }), /countdownReports/);
+  }
+  assert.throws(() => mergeConfig(DEFAULT_CONFIG, { countdownReports: "every" as never }), /countdownReports/);
+});

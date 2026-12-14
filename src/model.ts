@@ -95,7 +95,7 @@ export interface Checkpoint extends NodeFields {
   extraBudgetSeconds?: number;
   budgetPenaltySeconds?: number;
   budgetDeadline?: number;
-  forcedCountdown?: { deadline: number; fromTimeout: boolean };
+  forcedCountdown?: { deadline: number; seconds?: number; fromTimeout: boolean };
   elapsedMs?: number;
   timingSince?: number;
   effort: number;
@@ -379,9 +379,13 @@ export function transition(previous: State, event: Event, semantics: JournalSema
           walker = walker.parentId ? state.tasks[walker.parentId] : undefined;
         }
         if (!chainHasVerify && !gated) {
-          let nearest: Task | undefined = state.tasks[checkpoint.taskId];
-          while (nearest && !nodeState(state, nearest.id).done) nearest = nearest.parentId ? state.tasks[nearest.parentId] : undefined;
-          if (nearest) notices.push(`${nearest.id} completed without machine-checked evidence`);
+          // Sessions that never declare requirements keep the original silent behavior.
+          const usesVerify = Object.values(state.tasks).some((task) => task.verify?.length) || Object.values(state.checkpoints).some((entry) => entry.verify?.length);
+          if (usesVerify) {
+            let nearest: Task | undefined = state.tasks[checkpoint.taskId];
+            while (nearest && !nodeState(state, nearest.id).done) nearest = nearest.parentId ? state.tasks[nearest.parentId] : undefined;
+            if (nearest) notices.push(`${nearest.id} completed without machine-checked evidence`);
+          }
         }
       }
       break;
@@ -545,7 +549,8 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       if (checkpoint.status !== "pending" && checkpoint.status !== "timed_out") throw new Error("Select an unfinished or timed-out checkpoint");
       if (checkpoint.forcedCountdown || isDue(checkpoint, now)) throw new Error("Settle the previous countdown first");
       if (semantics >= 4 && checkpoint.budgetSeconds === undefined && state.config.budgetsEnabled !== false) throw new Error(missingBudgetMessage(checkpoint.id));
-      checkpoint.forcedCountdown = { deadline: now + validateBudgetSeconds(event.seconds) * 1000, fromTimeout: checkpoint.status === "timed_out" };
+      const seconds = validateBudgetSeconds(event.seconds);
+      checkpoint.forcedCountdown = { deadline: now + seconds * 1000, seconds, fromTimeout: checkpoint.status === "timed_out" };
       checkpoint.status = "pending";
       startTiming(checkpoint, now);
       break;

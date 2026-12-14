@@ -158,7 +158,7 @@ test("disabling time budgets makes checkpoint budgets optional and drops the wor
   validateTarget(store.state, "T-1", "CP-1");
   // A forced countdown still works without a stored budget.
   store.commit({ type: "forced_countdown_started", id: "CP-1", seconds: 30 });
-  assert.equal(store.state.checkpoints["CP-1"].forcedCountdown?.deadline !== undefined, true);
+  assert.equal(store.state.checkpoints["CP-1"].forcedCountdown?.seconds, 30);
   store.commit({ type: "forced_countdown_cancelled", id: "CP-1" });
   // Split parts inherit the optional-budget rule.
   store.commit({ type: "checkpoint_split", id: "CP-1", parts: [{ title: "拆分一" }, { title: "拆分二" }] });
@@ -171,4 +171,17 @@ test("disabling time budgets makes checkpoint budgets optional and drops the wor
     strict.commit({ type: "initialized", config: DEFAULT_CONFIG });
     strict.commit({ type: "task_created", pageId: "P-1", title: "严格项目", checkpoints: [{ title: "缺少预算" }] });
   }, /budgetSeconds/);
+});
+
+test("journals without countdownReports fill the per-call default", () => {
+  const log: Envelope[] = [];
+  // An initialized event written by a version before countdownReports/budgetsEnabled existed.
+  const legacyConfig = JSON.parse(JSON.stringify(DEFAULT_CONFIG)) as Record<string, unknown>;
+  delete legacyConfig.countdownReports;
+  delete legacyConfig.budgetsEnabled;
+  const store = new TaskStore(DEFAULT_CONFIG, (entry) => log.push(structuredClone(entry)));
+  store.commit({ type: "initialized", config: legacyConfig as never });
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  assert.equal(restored.state.config.countdownReports, 1);
+  assert.equal(restored.state.config.budgetsEnabled, true);
 });
