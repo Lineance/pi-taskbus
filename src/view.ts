@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { confidenceColor } from "./config.ts";
-import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointChanges, checkpointTimes, describeRequirement, metrics, nodeState, unmetRequirements, type Checkpoint, type NodeStatus, type State, type Envelope } from "./model.ts";
+import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointChanges, checkpointTimes, describeRequirement, metrics, nodeState, unmetRequirements, type Checkpoint, type Event, type NodeStatus, type State, type Envelope } from "./model.ts";
 
 export interface TreeRow { id: string; parentId?: string; depth: number; kind: "task" | "checkpoint"; expandable: boolean }
 export interface ViewState { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean; pageId?: string; pageViews?: Record<string, { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean }> }
@@ -204,6 +204,44 @@ function checkpointStatusWidth(state: State, rows: TreeRow[]): number {
   return width;
 }
 
+/** One-line human summary for the details history; raw JSON stays in /taskbus history. */
+export function eventSummary(event: Event): string {
+  const trim = (value: string, max = 60): string => (value.length <= max ? value : value.slice(0, max - 1) + "…");
+  const base = (path: string): string => path.split(/[\\/]/).pop() ?? path;
+  switch (event.type) {
+    case "work_recorded": {
+      const lines = event.addedLines !== undefined ? ` · +${event.addedLines} -${event.removedLines}` : "";
+      const files = event.files?.length ? ` · ${base(event.files[0])}${event.files.length > 1 ? ` (+${event.files.length - 1} files)` : ""}` : "";
+      return `${event.tool}${event.units ? "" : " (audit)"} · ${event.durationMs}ms${lines}${files}`;
+    }
+    case "checkpoint_completed": return `completed · ${trim(event.summary)}`;
+    case "checkpoint_reopened": return `reopened · ${trim(event.reason)}`;
+    case "requirements_changed": {
+      const rules = Array.isArray(event.requirements) ? event.requirements : [event.requirements];
+      return rules.length ? `requirements: ${rules.length} rule${rules.length === 1 ? "" : "s"} set` : "requirements cleared";
+    }
+    case "dependencies_changed": {
+      const deps = event.dependencies ?? [];
+      return deps.length ? `deps: ${deps.map((edge) => `${edge.kind} ${edge.id}`).join(", ")}` : "deps cleared";
+    }
+    case "ignore_changed": return `${event.ignored ? "ignored" : "restored"} · ${trim(event.reason)}`;
+    case "checkpoint_budget_set": return `budget: ${event.budgetSeconds}s`;
+    case "checkpoint_budget_extended": return `budget: +${event.budgetSeconds}s (extend)`;
+    case "budget_started": return "budget started";
+    case "renamed": return `renamed: ${trim(event.title, 40)}`;
+    case "checkpoint_split": return `split into ${event.parts.length} parts`;
+    case "task_split": return `split into ${event.groups.length} child tasks`;
+    case "task_created": return `task created · ${event.checkpoints.length} checkpoint${event.checkpoints.length === 1 ? "" : "s"}`;
+    case "checkpoint_added": return "checkpoint added";
+    case "page_created": return "page created";
+    case "node_refreshed": return `refreshed · ${trim(event.summary)}`;
+    case "checkpoints_expired": return `expired: ${event.ids.join(", ")}`;
+    case "countdowns_paused": return "countdowns paused";
+    case "countdowns_resumed": return "countdowns resumed";
+    case "enabled_changed": return event.enabled ? "taskbus enabled" : "taskbus disabled";
+    default: return `${event.type} · ${trim(JSON.stringify(event), 80)}`;
+  }
+}
 export function rowLine(state: State, row: TreeRow, view: ViewState, theme: Theme, width: number, now = Date.now(), statusWidth?: number, changes?: Map<string, ChangeStat>): string {
   const checkpoint = row.kind === "checkpoint" ? state.checkpoints[row.id] : undefined;
   const task = row.kind === "task" ? state.tasks[row.id] : undefined;
@@ -399,7 +437,8 @@ export class TaskTreeComponent implements Component, Focusable {
       if (checkpoint) {
         const change = checkpointChanges(this.source.history(), state, { checkpointId: id }).at(-1);
         if (change) {
-          const shown = change.files.slice(0, 4).join(", ");
+          const trimPath = (path: string): string => (path.length > 48 ? "…" + path.slice(-47) : path);
+          const shown = change.files.slice(0, 4).map(trimPath).join(", ");
           detailLines.push(`Changes: ${change.files.length} file${change.files.length === 1 ? "" : "s"}, +${change.addedLines} -${change.removedLines} \u00b7 ${safeText(shown)}${change.files.length > 4 ? ` (+${change.files.length - 4} more)` : ""}`);
         }
       } else {
@@ -432,7 +471,7 @@ export class TaskTreeComponent implements Component, Focusable {
         detailLines.push(`Time: ${timeTotals(stat)} · ${semantic.completion} · ${semantic.certainty}${semantic.dirty ? " · !dirty" : ""} · Lowest confidence ${percent(stat.lowest)} · Low ${stat.lowCount} · Unplanned leaves ${stat.unplanned}`);
       }
       for (const entry of this.source.history().filter((entry) => JSON.stringify(entry.event).includes(`"${id}"`)).slice(-4)) {
-        detailLines.push(`${entry.timestamp.slice(11, 19)} ${safeText(JSON.stringify(entry.event))}`);
+        detailLines.push(`${entry.timestamp.slice(11, 19)} ${safeText(eventSummary(entry.event))}`);
       }
     }
     const height = Math.max(1, Math.floor(this.height()));

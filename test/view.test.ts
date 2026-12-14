@@ -367,3 +367,16 @@ test("rows show a proportional change bar for checkpoints with line counts", () 
   const plain = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, new Map());
   assert.equal(plain.includes("++"), false, "no bar without recorded changes");
 });
+
+test("details render readable event summaries instead of raw JSON", () => {
+  const { store, component, resize } = setup();
+  store.commit({ type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c1", tool: "edit", units: 1, isError: false, durationMs: 238, detail: "{}", files: ["src/a.ts"], addedLines: 8, removedLines: 0 });
+  store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "完成了测试覆盖" });
+  component.handleInput("G");
+  component.handleInput("\r");
+  resize(60);
+  const text = component.render(120).join("\n");
+  assert.match(text, /edit · 238ms · \+8 -0 · a\.ts/);
+  assert.match(text, /completed ·/);
+  assert.equal(text.includes('"type":"work_recorded"'), false);
+});
