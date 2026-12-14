@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable } from "@earendil-works/pi-tui";
 import { confidenceColor } from "./config.ts";
-import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointTimes, metrics, nodeState, type Checkpoint, type NodeStatus, type State, type Envelope } from "./model.ts";
+import { ancestors, getNode, executionBlockers, confidence, countdownDeadline, countdownNow, checkpointTimes, describeRequirement, metrics, nodeState, unmetRequirements, type Checkpoint, type NodeStatus, type State, type Envelope } from "./model.ts";
 
 export interface TreeRow { id: string; parentId?: string; depth: number; kind: "task" | "checkpoint"; expandable: boolean }
 export interface ViewState { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean; pageId?: string; pageViews?: Record<string, { collapsed: Set<string>; selectedId?: string; query: string; manualNavigation?: boolean }> }
@@ -372,6 +372,14 @@ export class TaskTreeComponent implements Component, Focusable {
         detailLines.push(`Requires ${edge.ownerId === id ? "own" : `inherited from ${edge.ownerId}`} ${edge.kind} ${edge.id} @ ${state.pageByTask[taskId]}: ${status.completion}${status.dirty ? ", dirty" : ""} · ${safeText(target.title)}`);
       }
       for (const blocker of dependency.blockers) detailLines.push(`Blocked: ${safeText(blocker)}`);
+      const verify = checkpoint?.verify ?? state.tasks[id]?.verify;
+      if (verify?.length) {
+        const history = this.source.history();
+        for (const rule of verify) {
+          const unmet = unmetRequirements(state, history, [rule], checkpoint ? { checkpointId: id } : { taskId: id });
+          detailLines.push(`${unmet.length ? "\u2717" : "\u2713"} Verify: ${describeRequirement(rule)}${unmet.length ? ` \u00b7 unmet: ${safeText(unmet[0])}` : ""}`);
+        }
+      }
       if (checkpoint) {
         const deadline = countdownDeadline(checkpoint);
         detailLines.push(`Budget: ${checkpoint.budgetSeconds === undefined ? "missing (t to set)" : formatSeconds(checkpoint.budgetSeconds + (checkpoint.extraBudgetSeconds ?? 0))}${deadline === undefined ? "" : ` · ${checkpoint.forcedCountdown ? "Forced countdown" : "Remaining"}${state.countdownsPausedAt === undefined ? "" : " (paused)"}: ${countdownTime(deadline, countdownNow(state, now))}`}`);

@@ -21,6 +21,7 @@ Restart Pi or run `/reload`. Ask the agent: “Plan this work in checkpoints, gi
 - **Switch it off:** `/taskbus off` releases the tools, hides the tree and freezes the timers; `/taskbus on` restores everything.
 - **Edit as text:** `/taskbus edit` opens the current page as editable text (IDs, statuses, budgets, summaries); submit and the agent reconciles the tree. `--file <path>` imports a plan from a file.
 - **Prerequisites:** Tasks and checkpoints can wait for earlier work. If a prerequisite changes, affected work is marked for review.
+- **Requirements:** Tasks and checkpoints can declare what the call log must show — reads of specific files, successful test runs, minimum call counts. The final completion of a gated task is rejected until the evidence exists.
 - **Confidence:** A falling score is a signal to split a checkpoint into smaller steps. It measures how much work a checkpoint is covering; verification comes from the checkpoint’s result.
 
 | Action | Full tree (`/taskbus`) | Pi main view |

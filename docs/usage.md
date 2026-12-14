@@ -69,11 +69,27 @@ Use the returned IDs in a separate `task_run` call. The `args` object is the ori
 }
 ```
 
+### Requirements and verification
+
+Tasks and checkpoints accept an optional `verify` rule list describing what the attributed call log must contain before the work counts as done:
+
+```json
+{
+  "verify": [
+    { "tool": "read", "contains": "docs/spec.md" },
+    { "tool": "bash", "contains": "npm test", "expectSuccess": true },
+    { "tool": "grep", "minCalls": 3 }
+  ]
+}
+```
+
+A call satisfies a rule when the tool matches, the call's argument summary contains `contains` (when given), and the call did not return an error (when `expectSuccess` is set); `minCalls` (default 1) counts matching calls. The rules gate the checkpoint that declares them, and the nearest ancestor task that declares them gates its whole subtree: completing the final checkpoint of a gated task is rejected while any rule is unmet, with the missing evidence listed. Completing work without any `verify` anywhere in the chain emits a one-time notice instead. Declare rules when an objective acceptance command or required reading exists; omit them rather than inventing token rules. Rules guard against forgetting, not deception — and `expectSuccess` additionally rejects runs that failed.
+
 ### Management actions
 
 | Purpose | `task_manage` actions |
 | --- | --- |
-| Inspect | `pages`, `available(pageId?, taskId?, includeBlocked?)`, `list(taskId?, pageId?)`, `history(id?, limit?)`, `tools(query?)` |
+| Inspect | `pages`, `available(pageId?, taskId?, includeBlocked?)`, `list(taskId?, pageId?)`, `history(id?, limit?)`, `calls(taskId?, checkpointId?, limit?)`, `changes(taskId?, checkpointId?)`, `tools(query?)` |
 | Plan | `page_create(title)`, `task_create(title, checkpoints, pageId?, parentId?, dependencies?)`, `checkpoint_add(taskId, title, budgetSeconds, dependencies?)`, `rename(id, title)` |
 | Backfill a budget | `budget_set(checkpointId, budgetSeconds)` |
 | Request time after a timeout | `budget_extend(checkpointId, budgetSeconds)` |

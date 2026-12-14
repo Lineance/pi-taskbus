@@ -21,7 +21,14 @@ const id = () => Type.String({ minLength: 1 });
 const DependencySchema = Type.Object({ id: id(), kind: Type.Union([Type.Literal("strict"), Type.Literal("soft")]) });
 const Dependencies = () => Type.Array(DependencySchema, { maxItems: 1000 });
 const BudgetSchema = Type.Integer({ minimum: 1, maximum: MAX_BUDGET_SECONDS, description: "Positive whole seconds, capped by the session's maxBudgetSeconds (default 300)" });
-const checkpointFields = { title: string(), budgetSeconds: BudgetSchema, dependencies: Type.Optional(Dependencies()) };
+const VerifySchema = Type.Object({
+  tool: Type.String({ minLength: 1, maxLength: 100 }),
+  contains: Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "substring required in the call's argument summary" })),
+  minCalls: Type.Optional(Type.Integer({ minimum: 1 })),
+  expectSuccess: Type.Optional(Type.Boolean()),
+});
+const Verify = Type.Union([VerifySchema, Type.Array(VerifySchema, { maxItems: 10 })]);
+const checkpointFields = { title: string(), budgetSeconds: BudgetSchema, dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify) };
 const CheckpointSchema = Type.Object(checkpointFields);
 const PartSchema = Type.Object({ ...checkpointFields, share: Type.Optional(Type.Number({ exclusiveMinimum: 0 })) });
 const ActionSchema = Type.Union([
@@ -33,7 +40,7 @@ const ActionSchema = Type.Union([
   Type.Object({ action: Type.Literal("calls"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }),
   Type.Object({ action: Type.Literal("changes"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()) }),
   Type.Object({ action: Type.Literal("tools"), query: Type.Optional(Type.String()) }),
-  Type.Object({ action: Type.Literal("task_create"), title: string(), parentId: Type.Optional(id()), pageId: Type.Optional(id()), dependencies: Type.Optional(Dependencies()), checkpoints: Type.Array(CheckpointSchema, { maxItems: 100 }) }),
+  Type.Object({ action: Type.Literal("task_create"), title: string(), parentId: Type.Optional(id()), pageId: Type.Optional(id()), dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify), checkpoints: Type.Array(CheckpointSchema, { maxItems: 100 }) }),
   Type.Object({ action: Type.Literal("checkpoint_add"), taskId: id(), ...checkpointFields }),
   Type.Object({ action: Type.Literal("budget_set"), checkpointId: id(), budgetSeconds: BudgetSchema }),
   Type.Object({ action: Type.Literal("budget_extend"), checkpointId: id(), budgetSeconds: BudgetSchema }),
@@ -44,7 +51,7 @@ const ActionSchema = Type.Union([
   Type.Object({ action: Type.Literal("complete"), checkpointId: id(), summary: string() }),
   Type.Object({ action: Type.Literal("reopen"), checkpointId: id(), reason: string() }),
   Type.Object({ action: Type.Literal("checkpoint_split"), checkpointId: id(), parts: Type.Array(PartSchema, { minItems: 2, maxItems: 100 }) }),
-  Type.Object({ action: Type.Literal("task_split"), taskId: id(), groups: Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()) }), { minItems: 2, maxItems: 100 }) }),
+  Type.Object({ action: Type.Literal("task_split"), taskId: id(), groups: Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()), verify: Type.Optional(Verify) }), { minItems: 2, maxItems: 100 }) }),
 ]);
 // Keep an object schema at the provider boundary, then validate each action before mutation.
 const ManagementSchema = Type.Object({
@@ -55,6 +62,7 @@ const ManagementSchema = Type.Object({
   outcome: Type.Optional(Type.Union([Type.Literal("keep"), Type.Literal("reopen")])),
   checkpoints: Type.Optional(Type.Array(CheckpointSchema, { maxItems: 100 })),
   summary: Type.Optional(string()), reason: Type.Optional(string()),
+  verify: Type.Optional(Verify),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
   parts: Type.Optional(Type.Array(PartSchema, { minItems: 2, maxItems: 100 })),
   groups: Type.Optional(Type.Array(Type.Object({ title: string(), checkpointIds: Type.Array(id(), { maxItems: 1000 }), dependencies: Type.Optional(Dependencies()) }), { minItems: 2, maxItems: 100 })),
@@ -248,6 +256,7 @@ export default function taskbus(pi: ExtensionAPI): void {
       "Strict prerequisites must stay certain and be clean certainly done before execution; soft prerequisites must stay nonignored and be clean done. Ancestor task prerequisites also gate descendants. Ignore retains records; dirty requires per-node refresh with a summary and explicit keep/reopen for done checkpoints. Use available(includeBlocked:true) for actionable blockers. Split archives old checkpoints and retains dependency edges until explicitly repaired.",
       `Supply a budgetSeconds from 1 to ${current.state.config.maxBudgetSeconds} for each new checkpoint, split part, or legacy budget_set. Choose a smaller scope or split the work if it needs more time. The first admitted task_run starts the initial budget. Initial budget allocation leaves confidence unchanged. After timeout, budget_extend(checkpointId,budgetSeconds) allocates an additional 1–${current.state.config.maxBudgetSeconds}s and multiplies confidence by 0.6^(added seconds/900). Countdowns consume time during agent runs, including model requests and tool calls, and pause while idle. Users can also set a forced countdown with t / Alt+t. Prerequisites still apply.`,
       "Low confidence suggests a checkpoint may hide untracked work. Refine tracking when reminded; splitting preserves and distributes historical effort. Include a result summary when completing checkpoints.",
+      "Tasks and checkpoints accept an optional verify rule: {tool, contains?, minCalls?, expectSuccess?} matched against the attributed call log (tool equality, argument summary substring, call count, and success). Completing a gated checkpoint, or the last checkpoint of a task whose verify is unsatisfied, is rejected with the unmet rules; run the matching work through task_run first. Declare verify when an objective acceptance command or required reading exists; omit it rather than inventing token rules. It guards against forgetting, not deception.",
       "Independent subagents count only the delegation call; in-process nested tools inherit attribution. Submit task mutations and task_run in separate rounds, waiting for returned IDs before using them.",
       `Current summary: ${JSON.stringify(metrics(current.state))}. Use task_manage list to inspect the task tree.`,
       "</taskbus>",
@@ -321,7 +330,7 @@ export default function taskbus(pi: ExtensionAPI): void {
         case "checkpoint_split": change = { type: "checkpoint_split", id: params.checkpointId, parts: params.parts }; break;
         case "task_split": change = { type: "task_split", ...params }; break;
       }
-      assertMutationSafe(current.state, change, attribution.activeTasks());
+      assertMutationSafe(current.state, change, attribution.activeTasks(), current.history);
       const result = current.commit(change);
       expire(ctx);
       schedule(ctx);
@@ -460,7 +469,7 @@ export default function taskbus(pi: ExtensionAPI): void {
       if (!isEnabled()) { ctx.ui.notify("Taskbus is disabled; run /taskbus on before editing the plan", "warning"); return; }
       const baseline = store;
       const pageId = selectedPage(baseline.state, view);
-      const current = serializePageTree(baseline.state, pageId);
+      const current = serializePageTree(baseline.state, pageId, Date.now(), baseline.history);
       const file = args.match(/--file\s+(.+)/)?.[1]?.trim().replace(/^"(.*)"$/, "$1");
       const prefill = file ? readFileSync(isAbsolute(file) ? file : join(ctx.cwd, file), "utf8") : current;
       const edited = await ctx.ui.editor("Taskbus — edit the task plan; Esc cancels", prefill);
