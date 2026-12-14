@@ -406,6 +406,11 @@ export default function taskbus(pi: ExtensionAPI): void {
     description: "Execute a work tool under a pending checkpoint of a leaf task. Requires taskId, checkpointId, tool and original tool args. Use task_manage tools to inspect schemas. Tracks nested calls, effort and granularity confidence.",
     prepareArguments(args) {
       const input = (args ?? {}) as { args?: unknown };
+      // Repair client-side double nesting: the entire input landed under args.
+      const nested = input.args;
+      if (nested && typeof nested === "object" && !Array.isArray(nested) && typeof (nested as { taskId?: unknown }).taskId === "string" && typeof (nested as { tool?: unknown }).tool === "string") {
+        return nested as Static<typeof RunSchema>;
+      }
       if (typeof input.args === "string") {
         try {
           const parsed: unknown = JSON.parse(input.args);

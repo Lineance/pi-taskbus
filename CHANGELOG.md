@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Argument repair before schema validation: `task_manage` coerces numeric strings for `budgetSeconds` (top level, checkpoints, split parts), and `task_run` parses a stringified JSON `args` object. Anything ambiguous passes through untouched so validation keeps reporting it.
+Argument repair before schema validation: `task_manage` coerces numeric strings for `budgetSeconds` (top level, checkpoints, split parts), and `task_run` parses a stringified JSON `args` object and unwraps an input that landed entirely under `args`. Anything ambiguous passes through untouched so validation keeps reporting it.
 
 New `defaultEnabled` configuration option (default `true`). Setting it to `false` starts new sessions with Taskbus disabled — tools released, tree hidden, countdowns frozen — and gives the agent a one-line notice that Taskbus is off and `/taskbus on` re-enables it. Journals written before the option existed replay as enabled.
 
