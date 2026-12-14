@@ -521,9 +521,10 @@ test("/taskbus argument completions list subcommands and the --file switch", () 
   try {
     h.handlers.get("session_start")!({}, h.ctx);
     const complete = (prefix: string) => { const items = h.commands.get("taskbus").getArgumentCompletions(prefix); return items === null ? null : items.map((item: { label: string }) => item.label); };
-    assert.deepEqual(complete(""), ["on", "off", "edit", "edit --file <path>", "json", "history", "recover"]);
+    assert.deepEqual(complete(""), ["on", "off", "edit", "json", "history", "recover"]);
     assert.deepEqual(complete("o"), ["on", "off"]);
-    assert.deepEqual(complete("edit"), ["edit", "edit --file <path>"]);
+    assert.deepEqual(complete("edit"), ["edit"]);
+    assert.deepEqual(complete("edit -"), ["--file <path>"]);
     assert.deepEqual(complete("edit "), ["--file <path>"]);
     assert.deepEqual(complete("edit --file plan.md"), null);
     assert.deepEqual(complete("json"), ["json"]);

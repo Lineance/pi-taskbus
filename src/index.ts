@@ -510,7 +510,6 @@ const TASKBUS_SUBCOMMANDS: AutocompleteItem[] = [
   { value: "on ", label: "on", description: "Enable Taskbus; declare its tools and restore the tree" },
   { value: "off ", label: "off", description: "Disable Taskbus; release tools, hide the tree, freeze timers" },
   { value: "edit ", label: "edit", description: "Edit the current page's plan as text" },
-  { value: "edit --file ", label: "edit --file <path>", description: "Pre-fill the plan editor from a file" },
   { value: "json ", label: "json", description: "Inspect task state as JSON" },
   { value: "history ", label: "history", description: "Show recent task events" },
   { value: "recover ", label: "recover", description: "Retry pending work accounting" },
@@ -521,9 +520,10 @@ function taskbusArgumentCompletions(prefix: string): AutocompleteItem[] | null {
     const items = TASKBUS_SUBCOMMANDS.filter((item) => item.label.startsWith(text));
     return items.length ? items : null;
   }
+  // Inside "edit ": surface the --file flag contextually, never as a sibling action.
   if (text.startsWith("edit")) {
-    const rest = text.slice("edit".length).trim();
-    return rest === "" ? [{ value: "edit --file ", label: "--file <path>", description: "Pre-fill the plan editor from a file" }] : null;
+    const rest = text.slice("edit".length);
+    return rest.trim() === "" || rest === " -" ? [{ value: "edit --file ", label: "--file <path>", description: "Pre-fill the plan editor from a file" }] : null;
   }
   return null;
 }
