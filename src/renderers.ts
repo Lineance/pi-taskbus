@@ -61,7 +61,9 @@ export function createRunRenderers(): ToolRenderers {
       const renderers = resolve(args.tool ?? "", context.cwd);
       const childContext = delegate(context, args, "call");
       const child = renderers?.renderCall?.(args.args ?? {}, theme, childContext)
-        ?? new Text(theme.fg("toolTitle", `${safeText(args.tool ?? "work tool")} ${safeText(String(args.args?.path ?? args.args?.command ?? ""))}`), 0, 0);
+        ?? new Text(theme.fg("toolTitle", args.tool
+          ? `${safeText(args.tool)} ${safeText(String(args.args?.path ?? args.args?.command ?? ""))}`
+          : `work tool · ${safeText(JSON.stringify(raw)).slice(0, 80)}`), 0, 0);
       (context.state.taskbusDelegate as DelegateState).call = child;
       const container = new Container();
       container.addChild(new Text(theme.fg("muted", `Taskbus ${safeText(args.taskId ?? "")}/${safeText(args.checkpointId ?? "")}`), context.outputPad, 0));
