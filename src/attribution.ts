@@ -1,7 +1,22 @@
 import { validateTarget, type State } from "./model.ts";
 
 export interface Binding { taskId: string; checkpointId: string }
-export interface CallEvent { toolCallId: string; toolName: string; parentToolCallId?: string }
+export interface CallEvent { toolCallId: string; toolName: string; parentToolCallId?: string; input?: unknown }
+const DETAIL_LIMIT = 200;
+/** Argument summary used for requirement matching; JSON keeps values searchable verbatim. */
+function summarizeInput(input: unknown): string {
+  if (input === undefined || input === null) return "";
+  let text: string;
+  try { text = JSON.stringify(input) ?? ""; }
+  catch { return ""; }
+  return text.length > DETAIL_LIMIT ? text.slice(0, DETAIL_LIMIT) : text;
+}
+/** File paths of mutating calls; reads and other tools intentionally stay out of the change set. */
+function extractFiles(toolName: string, input: unknown): string[] | undefined {
+  if (toolName !== "edit" && toolName !== "write") return undefined;
+  const value = (input as { path?: unknown } | null | undefined)?.path;
+  return typeof value === "string" && value.trim() ? [value.trim()] : undefined;
+}
 export interface CallRecord extends Binding {
   callId: string;
   parentCallId: string;
@@ -9,6 +24,8 @@ export interface CallRecord extends Binding {
   units: 0 | 1;
   isError: boolean;
   durationMs: number;
+  detail?: string;
+  files?: string[];
 }
 interface RunningCall extends Binding {
   rootId: string;
@@ -16,6 +33,8 @@ interface RunningCall extends Binding {
   tool: string;
   ran: boolean;
   descendantRan: boolean;
+  detail?: string;
+  files?: string[];
 }
 interface RootCall extends Binding { records: CallRecord[]; notices: string[] }
 
@@ -44,9 +63,13 @@ export class Attribution {
     if (!root) return "This call has no valid task_run attribution";
     try { validateTarget(state, root.taskId, root.checkpointId); }
     catch (error) { return (error as Error).message; }
+    const detail = summarizeInput(event.input);
+    const files = extractFiles(event.toolName, event.input);
     this.calls.set(event.toolCallId, {
       taskId: root.taskId, checkpointId: root.checkpointId, rootId, parentId,
       tool: event.toolName, ran: false, descendantRan: false,
+      ...(detail ? { detail } : {}),
+      ...(files ? { files } : {}),
     });
   }
   executed(callId: string): void {
@@ -70,6 +93,8 @@ export class Attribution {
     const record: CallRecord = {
       taskId: call.taskId, checkpointId: call.checkpointId, callId, parentCallId: call.parentId,
       tool: call.tool, units: call.descendantRan ? 0 : 1, isError, durationMs: durationMs ?? 0,
+      ...(call.detail ? { detail: call.detail } : {}),
+      ...(call.files ? { files: call.files } : {}),
     };
     this.roots.get(call.rootId)?.records.push(record);
     return record;

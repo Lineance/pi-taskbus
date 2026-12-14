@@ -10,7 +10,7 @@ import { createRunRenderers } from "./renderers.ts";
 import { createManageRenderers } from "./manage-renderers.ts";
 import { Attribution } from "./attribution.ts";
 import { DEFAULT_CONFIG, MAX_BUDGET_SECONDS, loadConfig } from "./config.ts";
-import { TaskStore, assertMutationSafe, countdownDeadline, countdownNow, secondsRemaining, validateBudgetSeconds, nodeState, availableWork, metrics, type Event } from "./model.ts";
+import { TaskStore, assertMutationSafe, checkpointCalls, checkpointChanges, countdownDeadline, countdownNow, secondsRemaining, validateBudgetSeconds, nodeState, availableWork, metrics, type Event } from "./model.ts";
 import { TIMER_TICK_MS, CountdownPrompt, TaskPanelComponent, TaskTreeComponent, newViewState, navigateTree, selectedPage, switchPage, overlayHeight, safeText, treeRows } from "./view.ts";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 
@@ -30,6 +30,8 @@ const ActionSchema = Type.Union([
   Type.Object({ action: Type.Literal("pages") }),
   Type.Object({ action: Type.Literal("page_create"), title: string() }),
   Type.Object({ action: Type.Literal("history"), id: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) }),
+  Type.Object({ action: Type.Literal("calls"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 500 })) }),
+  Type.Object({ action: Type.Literal("changes"), taskId: Type.Optional(id()), checkpointId: Type.Optional(id()) }),
   Type.Object({ action: Type.Literal("tools"), query: Type.Optional(Type.String()) }),
   Type.Object({ action: Type.Literal("task_create"), title: string(), parentId: Type.Optional(id()), pageId: Type.Optional(id()), dependencies: Type.Optional(Dependencies()), checkpoints: Type.Array(CheckpointSchema, { maxItems: 100 }) }),
   Type.Object({ action: Type.Literal("checkpoint_add"), taskId: id(), ...checkpointFields }),
@@ -46,7 +48,7 @@ const ActionSchema = Type.Union([
 ]);
 // Keep an object schema at the provider boundary, then validate each action before mutation.
 const ManagementSchema = Type.Object({
-  action: Type.Union(["list", "available", "pages", "page_create", "history", "tools", "task_create", "checkpoint_add", "budget_set", "budget_extend", "ignore", "dependencies", "refresh", "rename", "complete", "reopen", "checkpoint_split", "task_split"].map((value) => Type.Literal(value))),
+  action: Type.Union(["list", "available", "pages", "page_create", "history", "calls", "changes", "tools", "task_create", "checkpoint_add", "budget_set", "budget_extend", "ignore", "dependencies", "refresh", "rename", "complete", "reopen", "checkpoint_split", "task_split"].map((value) => Type.Literal(value))),
   taskId: Type.Optional(id()), checkpointId: Type.Optional(id()), id: Type.Optional(id()), pageId: Type.Optional(id()),
   title: Type.Optional(string()), budgetSeconds: Type.Optional(BudgetSchema), parentId: Type.Optional(id()), query: Type.Optional(Type.String()),
   dependencies: Type.Optional(Dependencies()), ignored: Type.Optional(Type.Boolean()), includeBlocked: Type.Optional(Type.Boolean()),
@@ -254,7 +256,7 @@ export default function taskbus(pi: ExtensionAPI): void {
 
   pi.registerTool({
     name: "task_manage", label: "Taskbus Manage", parameters: ManagementSchema,
-    description: "Manage a paged task forest. Inspect: pages(), list(taskId?,pageId?), available(pageId?,taskId?,includeBlocked?), history(id?,limit?), tools(query?). Mutate: page_create(title); task_create(title,pageId for top-level,parentId?,dependencies?,checkpoints:[{title,budgetSeconds,dependencies?}]); checkpoint_add(taskId,title,budgetSeconds,dependencies?); budget_set(checkpointId,budgetSeconds) fills a missing legacy budget once; budget_extend(checkpointId,budgetSeconds) starts t additional seconds after timeout and multiplies confidence by 0.6^(t/900); rename(id,title); complete(checkpointId,summary); reopen(checkpointId,reason); ignore(id,ignored:boolean,reason); dependencies(id,dependencies,reason); refresh(id,summary,dependencies?,outcome?:keep|reopen); checkpoint_split(checkpointId,parts:[{title,budgetSeconds,share?,dependencies?}]); task_split(taskId,groups:[{title,checkpointIds,dependencies?}]). Each budgetSeconds is a positive integer within the session's maxBudgetSeconds (default 300). Dependencies are [{id,kind:strict|soft}]. Splits require 2+ parts/groups, all shares or none. Refresh atomically reviews/replaces edges; done checkpoints require explicit keep/reopen. Never delete nodes; inspect available blockers to plan recovery.",
+    description: "Manage a paged task forest. Inspect: pages(), list(taskId?,pageId?), available(pageId?,taskId?,includeBlocked?), history(id?,limit?), calls(taskId?,checkpointId?,limit?) for the attributed call log, changes(taskId?,checkpointId?) for file changes per checkpoint, tools(query?). Mutate: page_create(title); task_create(title,pageId for top-level,parentId?,dependencies?,checkpoints:[{title,budgetSeconds,dependencies?}]); checkpoint_add(taskId,title,budgetSeconds,dependencies?); budget_set(checkpointId,budgetSeconds) fills a missing legacy budget once; budget_extend(checkpointId,budgetSeconds) starts t additional seconds after timeout and multiplies confidence by 0.6^(t/900); rename(id,title); complete(checkpointId,summary); reopen(checkpointId,reason); ignore(id,ignored:boolean,reason); dependencies(id,dependencies,reason); refresh(id,summary,dependencies?,outcome?:keep|reopen); checkpoint_split(checkpointId,parts:[{title,budgetSeconds,share?,dependencies?}]); task_split(taskId,groups:[{title,checkpointIds,dependencies?}]). Each budgetSeconds is a positive integer within the session's maxBudgetSeconds (default 300). Dependencies are [{id,kind:strict|soft}]. Splits require 2+ parts/groups, all shares or none. Refresh atomically reviews/replaces edges; done checkpoints require explicit keep/reopen. Never delete nodes; inspect available blockers to plan recovery.",
     promptSnippet: "Create and manage task trees, checkpoints, splits and execution history",
     promptGuidelines: ["Use task_manage to create a leaf task and checkpoints before executing work through task_run. Provide a result summary when using task_manage complete."],
     executionMode: "sequential",
@@ -289,6 +291,12 @@ export default function taskbus(pi: ExtensionAPI): void {
         const history = current.history.filter((entry) => !params.id || JSON.stringify(entry.event).includes(`"${params.id}"`)).slice(-(params.limit ?? 20));
         return jsonResult(history);
       }
+      if (params.action === "calls" || params.action === "changes") {
+        const options = { taskId: params.taskId, checkpointId: params.checkpointId, ...(params.action === "calls" ? { limit: params.limit } : {}) };
+        return jsonResult(params.action === "calls"
+          ? { revision: current.state.revision, calls: checkpointCalls(current.history, current.state, options) }
+          : { revision: current.state.revision, changes: checkpointChanges(current.history, current.state, options) });
+      }
       if (params.action === "tools") {
         const query = params.query?.toLowerCase() ?? "";
         return jsonResult(pi.getAllTools().filter((tool) => !MANAGEMENT.has(tool.name) && tool.name !== "task_run" && `${tool.name} ${tool.description}`.toLowerCase().includes(query)).map((tool) => ({
@@ -318,7 +326,9 @@ export default function taskbus(pi: ExtensionAPI): void {
       expire(ctx);
       schedule(ctx);
       refresh(ctx);
-      return jsonResult({ revision: current.state.revision, ids: result.ids, notices: result.notices, metrics: metrics(current.state) });
+      const payload: Record<string, unknown> = { revision: current.state.revision, ids: result.ids, notices: result.notices, metrics: metrics(current.state) };
+      if (params.action === "complete") payload.changes = checkpointChanges(current.history, current.state, { checkpointId: params.checkpointId });
+      return jsonResult(payload);
     },
     ...createManageRenderers(),
   });

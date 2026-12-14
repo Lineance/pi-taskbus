@@ -85,7 +85,7 @@ export type Event =
   | { type: "checkpoints_expired"; ids: string[] }
   | { type: "countdowns_paused" }
   | { type: "countdowns_resumed" }
-  | { type: "work_recorded"; taskId: string; checkpointId: string; callId: string; tool: string; units: 0 | 1; isError: boolean; durationMs: number };
+  | { type: "work_recorded"; taskId: string; checkpointId: string; callId: string; tool: string; units: 0 | 1; isError: boolean; durationMs: number; detail?: string; files?: string[] };
 const JOURNAL_SEMANTICS = 7;
 type JournalSemantics = 1 | 2 | 3 | 4 | 5 | 6 | typeof JOURNAL_SEMANTICS;
 export interface Envelope {
@@ -811,6 +811,40 @@ export function executionBlockers(state: State, id: string, requireBudget = true
   return [...new Set(reasons)];
 }
 export interface AvailableItem { taskId: string; checkpointId?: string; title: string; pageId: string; available: boolean; blockers: string[]; taskStatus: NodeStatus; checkpointStatus?: NodeStatus; summary?: string; taskTitle?: string; dependencies?: Dependency[]; inheritedDependencies?: { ownerId: string; id: string; kind: "strict" | "soft" }[]; dirtyReasons?: string[]; effort?: number; budgetSeconds?: number; countdown?: { deadline: number; forced: boolean } }
+export interface CallQuery { taskId?: string; checkpointId?: string; limit?: number }
+export interface CallEntry { taskId: string; checkpointId: string; callId: string; tool: string; isError: boolean; durationMs: number; detail?: string; files?: string[]; timestamp: string }
+/** Attributed call log replayed from the session journal (oldest first, newest last). */
+export function checkpointCalls(history: readonly Envelope[], state: State, options: CallQuery = {}): CallEntry[] {
+  if (options.taskId) getTask(state, options.taskId);
+  if (options.checkpointId) getCheckpoint(state, options.checkpointId);
+  const entries: CallEntry[] = [];
+  for (const envelope of history) {
+    const event = envelope.event;
+    if (event.type !== "work_recorded") continue;
+    if (options.checkpointId && event.checkpointId !== options.checkpointId) continue;
+    if (options.taskId && event.taskId !== options.taskId) continue;
+    entries.push({ taskId: event.taskId, checkpointId: event.checkpointId, callId: event.callId, tool: event.tool, isError: event.isError, durationMs: event.durationMs, ...(event.detail ? { detail: event.detail } : {}), ...(event.files ? { files: event.files } : {}), timestamp: envelope.timestamp });
+  }
+  return options.limit !== undefined && entries.length > options.limit ? entries.slice(-options.limit) : entries;
+}
+export interface ChangeEntry { checkpointId: string; taskId: string; files: string[]; calls: number }
+/** File paths attributed to mutating calls, grouped per checkpoint (oldest first). */
+export function checkpointChanges(history: readonly Envelope[], state: State, options: CallQuery = {}): ChangeEntry[] {
+  if (options.taskId) getTask(state, options.taskId);
+  if (options.checkpointId) getCheckpoint(state, options.checkpointId);
+  const byCheckpoint = new Map<string, ChangeEntry>();
+  for (const envelope of history) {
+    const event = envelope.event;
+    if (event.type !== "work_recorded" || !event.files?.length) continue;
+    if (options.checkpointId && event.checkpointId !== options.checkpointId) continue;
+    if (options.taskId && event.taskId !== options.taskId) continue;
+    const entry = byCheckpoint.get(event.checkpointId) ?? { checkpointId: event.checkpointId, taskId: event.taskId, files: [], calls: 0 };
+    for (const file of event.files) if (!entry.files.includes(file)) entry.files.push(file);
+    entry.calls++;
+    byCheckpoint.set(event.checkpointId, entry);
+  }
+  return [...byCheckpoint.values()];
+}
 export function availableWork(state: State, options: { pageId?: string; taskId?: string; includeBlocked?: boolean } = {}, active: Iterable<string> = []) {
   if (options.taskId) getTask(state, options.taskId);
   if (options.pageId && !state.pages.some((page) => page.id === options.pageId)) throw new Error("Unknown pageId");

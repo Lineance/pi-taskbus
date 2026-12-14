@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Attribution } from "../src/attribution.ts";
 import { DEFAULT_CONFIG } from "../src/config.ts";
-import { TaskStore } from "../src/model.ts";
+import { TaskStore, checkpointCalls, checkpointChanges, type Envelope } from "../src/model.ts";
 
 function setup() {
   const store = new TaskStore(DEFAULT_CONFIG, () => {});
@@ -71,4 +71,39 @@ test("concurrent gateways isolate checkpoint bindings and notices", () => {
   assert.equal(guard.end("first-read", false, 1)!.checkpointId, "CP-1");
   assert.deepEqual(guard.finish("root").notices, []);
   assert.deepEqual(guard.finish("second").notices, ["提醒 2"]);
+});
+
+
+test("attributed calls carry argument details and mutating file paths", () => {
+  const log: Envelope[] = [];
+  const store = new TaskStore(DEFAULT_CONFIG, (entry) => log.push(structuredClone(entry)));
+  store.commit({ type: "task_created", pageId: "P-1", title: "A", checkpoints: [{ title: "a", budgetSeconds: 120 }] });
+  const attribution = new Attribution(new Set());
+  attribution.begin("root", { taskId: "T-1", checkpointId: "CP-1" }, store.state);
+  attribution.gate({ toolCallId: "root/1", parentToolCallId: "root", toolName: "read", input: { path: "src/auth/login.ts" } }, store.state);
+  attribution.gate({ toolCallId: "root/2", parentToolCallId: "root", toolName: "edit", input: { path: "src/auth/login.ts", oldText: "a".repeat(300) } }, store.state);
+  attribution.gate({ toolCallId: "root/3", parentToolCallId: "root", toolName: "bash", input: { command: "npm test" } }, store.state);
+  for (const id of ["root/1", "root/2", "root/3"]) {
+    attribution.executed(id);
+    attribution.end(id, false, 5);
+  }
+  const audit = attribution.finish("root");
+  assert.equal(audit.records.length, 3);
+  assert.match(audit.records[0].detail!, /src\/auth\/login\.ts/);
+  assert.deepEqual(audit.records[1].files, ["src/auth/login.ts"]);
+  assert.equal(audit.records[0].files, undefined);
+  assert.match(audit.records[2].detail!, /npm test/);
+  assert.ok(audit.records[1].detail!.length <= 200);
+  for (const record of audit.records) {
+    store.commit({ type: "work_recorded", taskId: "T-1", checkpointId: "CP-1", callId: record.callId, tool: record.tool, units: record.units, isError: record.isError, durationMs: record.durationMs, ...(record.detail ? { detail: record.detail } : {}), ...(record.files ? { files: record.files } : {}) });
+  }
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  const calls = checkpointCalls(restored.history, restored.state, {});
+  assert.equal(calls.length, 3);
+  assert.match(calls.find((call) => call.tool === "bash")!.detail!, /npm test/);
+  assert.deepEqual(checkpointCalls(restored.history, restored.state, { checkpointId: "CP-1", limit: 2 }).length, 2);
+  const changes = checkpointChanges(restored.history, restored.state, {});
+  assert.deepEqual(changes, [{ checkpointId: "CP-1", taskId: "T-1", files: ["src/auth/login.ts"], calls: 1 }]);
+  assert.throws(() => checkpointCalls(restored.history, restored.state, { taskId: "T-404" }), /not found/);
+  assert.throws(() => checkpointChanges(restored.history, restored.state, { checkpointId: "CP-404" }), /not found/);
 });
