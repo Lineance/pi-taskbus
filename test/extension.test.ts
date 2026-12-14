@@ -533,3 +533,20 @@ test("/taskbus argument completions list subcommands and the --file switch", () 
     assert.equal(h.commands.get("taskbus").getArgumentCompletions("o")[0].value, "on ");
   } finally { rmSync(h.dir, { recursive: true }); }
 });
+
+test("the system prompt adapts to time budgets being disabled", () => {
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ budgetsEnabled: false }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+    h.handlers.get("before_agent_start")!(prompt, h.ctx);
+    const section = prompt.systemPromptOptions.sections.taskbus as string;
+    assert.doesNotMatch(section, /Supply a budgetSeconds/);
+    assert.match(section, /Time budgets are disabled for this session/);
+    assert.match(section, /budget_set\/budget_extend are unavailable/);
+    // The verify section still applies.
+    assert.match(section, /verify rule/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
+});
