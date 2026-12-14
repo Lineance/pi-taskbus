@@ -4,7 +4,7 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, compositeTuiLine, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { DEFAULT_CONFIG } from "../src/config.ts";
 import { TaskStore } from "../src/model.ts";
-import { TaskPanelComponent, TaskTreeComponent, newViewState, overlayHeight, rowLine, safeText, treeRows } from "../src/view.ts";
+import { changeBars, TaskPanelComponent, TaskTreeComponent, newViewState, overlayHeight, rowLine, safeText, treeRows } from "../src/view.ts";
 import type { Envelope } from "../src/model.ts";
 
 const palette: Record<string, number> = { error: 31, warning: 33, success: 32, accent: 36, muted: 90, dim: 90, text: 37 };
@@ -353,4 +353,17 @@ test("details show attributed change counts with file names", () => {
   component.handleInput("\r");
   const taskLines = component.render(120).join("\n");
   assert.match(taskLines, /Changes: 2 files, \+19 -3 across 1 checkpoint/);
+});
+
+test("rows show a proportional change bar for checkpoints with line counts", () => {
+  const { store, view } = setup();
+  store.commit({ type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c1", tool: "edit", units: 1, isError: false, durationMs: 1, files: ["src/a.ts"], detail: "{}", addedLines: 30, removedLines: 6 });
+  const row = treeRows(store.state, view).find((item) => item.id === "CP-2")!;
+  const history = store.history;
+  const bars = changeBars(history, store.state, [row]);
+  assert.deepEqual(bars.get("CP-2"), { added: 30, removed: 6 });
+  const line = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, bars);
+  assert.match(line, /\+{7}\x1b\[39m\x1b\[31m-/);
+  const plain = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, new Map());
+  assert.equal(plain.includes("++"), false, "no bar without recorded changes");
 });

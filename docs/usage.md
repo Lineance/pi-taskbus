@@ -42,7 +42,7 @@ Each checkpoint row shows `used / allocated`, including any extensions in the al
 
 `task_manage` plans and updates work. A top-level task requires `pageId`; child tasks inherit their parent’s page. The agent can inspect the tools and their schemas with `task_manage`’s `tools` action.
 
-Every executed work call is recorded in the session journal with a short argument summary and, for mutating tools, the touched file paths. Completing a checkpoint reports its change set alongside the result; the full tree's details view lists each node's changed files under `Changes:`.
+Every executed work call is recorded in the session journal with a short argument summary and, for mutating tools, the touched file paths. Completing a checkpoint reports its change set alongside the result; the full tree's details view lists each node's changed files and line counts under `Changes:`, and tree rows show a proportional `+++---` bar for checkpoints with recorded changes.
 
 Example `task_manage` call:
 

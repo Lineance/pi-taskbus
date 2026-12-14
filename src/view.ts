@@ -152,6 +152,27 @@ function dependencyPresentation(state: State, id: string) {
   return { edges, blockers, label: edges.length ? `←${references.join(",")}${edges.length > 2 ? ` +${edges.length - 2}` : ""}` : "" };
 }
 
+export interface ChangeStat { added: number; removed: number }
+/** One checkpointChanges scan shared by every rendered row of a pass. */
+export function changeBars(history: readonly Envelope[], state: State, rows: TreeRow[]): Map<string, ChangeStat> {
+  const map = new Map<string, ChangeStat>();
+  for (const row of rows) {
+    if (row.kind !== "checkpoint" || map.has(row.id)) continue;
+    const change = checkpointChanges(history, state, { checkpointId: row.id }).at(-1);
+    if (change && (change.addedLines || change.removedLines)) map.set(row.id, { added: change.addedLines, removed: change.removedLines });
+  }
+  return map;
+}
+/** Git-diffstat-style proportional bar, capped at eight characters. */
+export function changeBar(stat: ChangeStat, theme: Theme): string {
+  const total = stat.added + stat.removed;
+  if (!total) return "";
+  const width = 8;
+  let plus = Math.min(width, Math.max(stat.added ? 1 : 0, Math.round((stat.added / total) * width)));
+  if (stat.removed && width - plus < 1) plus = width - 1;
+  const minus = stat.removed ? Math.max(1, width - plus) : 0;
+  return theme.fg("success", "+".repeat(plus)) + theme.fg("error", "-".repeat(minus));
+}
 function timeoutColor(theme: Theme, text: string): string {
   const [r, g, b] = theme.appearance === "light" ? [100, 40, 160] : [195, 153, 255];
   return theme.style(text, { fg: { kind: "rgb", r, g, b } });
@@ -183,7 +204,7 @@ function checkpointStatusWidth(state: State, rows: TreeRow[]): number {
   return width;
 }
 
-export function rowLine(state: State, row: TreeRow, view: ViewState, theme: Theme, width: number, now = Date.now(), statusWidth?: number): string {
+export function rowLine(state: State, row: TreeRow, view: ViewState, theme: Theme, width: number, now = Date.now(), statusWidth?: number, changes?: Map<string, ChangeStat>): string {
   const checkpoint = row.kind === "checkpoint" ? state.checkpoints[row.id] : undefined;
   const task = row.kind === "task" ? state.tasks[row.id] : undefined;
   const stat = task ? metrics(state, task.id, now) : undefined;
@@ -202,7 +223,8 @@ export function rowLine(state: State, row: TreeRow, view: ViewState, theme: Them
   const marker = selected ? roleColor(theme, "focus", ">") : theme.fg("dim", " ");
   const indent = "  ".repeat(Math.min(row.depth, Math.max(0, Math.floor(width / 6))));
   const titleColor = "text";
-  const title = `${marker} ${indent}${statusStyle(status)} ${(selected ? roleColor(theme, "focus", row.id) : theme.fg("muted", row.id))} ${dependencyText}${theme.fg(titleColor, safeText((checkpoint ?? task)!.title))}`;
+  const bar = checkpoint && changes?.get(row.id);
+  const title = `${marker} ${indent}${statusStyle(status)} ${(selected ? roleColor(theme, "focus", row.id) : theme.fg("muted", row.id))} ${dependencyText}${theme.fg(titleColor, safeText((checkpoint ?? task)!.title))}${bar ? " " + changeBar(bar, theme) : ""}`;
   const scoreText = theme.fg(scoreColor, `C:${percent(score).padEnd(4)}`);
   const identity = checkpoint ? checkpointStatusLabel(checkpoint, semantic) : "";
   const statusText = checkpoint
@@ -241,7 +263,7 @@ export class CountdownPrompt implements Component, Focusable {
 
 export class TaskPanelComponent implements Component {
   constructor(
-    private readonly source: { state(): State | undefined; activeTasks(): string[]; failure(): string | undefined },
+    private readonly source: { state(): State | undefined; activeTasks(): string[]; failure(): string | undefined; history?(): readonly Envelope[] },
     private readonly view: ViewState,
     private readonly theme: Theme,
     private readonly terminalHeight: () => number,
@@ -271,13 +293,14 @@ export class TaskPanelComponent implements Component {
     let start = Math.max(0, focus - Math.floor(capacity / 2));
     start = Math.min(start, Math.max(0, rows.length - capacity));
     const lines = [summaryLine(stat, this.theme)];
+    const changes = this.source.history ? changeBars(this.source.history(), state, rows) : undefined;
     if (height <= 4) {
       const row = rows[focus];
-      return framedLines([row ? rowLine(state, row, panelView, this.theme, innerWidth, now, statusWidth) : lines[0], lines[0]], `Taskbus · Task tree · ${timeTotals(stat, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
+      return framedLines([row ? rowLine(state, row, panelView, this.theme, innerWidth, now, statusWidth, changes) : lines[0], lines[0]], `Taskbus · Task tree · ${timeTotals(stat, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
     }
     if (!rows.length) lines.push(this.theme.fg("muted", "No tasks yet. Use task_manage to create tasks and checkpoints."));
     else for (const row of rows.slice(start, start + capacity)) {
-      const rendered = rowLine(state, row, panelView, this.theme, Math.max(0, innerWidth - 2), now, statusWidth);
+      const rendered = rowLine(state, row, panelView, this.theme, Math.max(0, innerWidth - 2), now, statusWidth, changes);
       lines.push(`${active.includes(row.id) ? roleColor(this.theme, "summary", "● ") : "  "}${rendered}`);
     }
     const hidden = Math.max(0, rows.length - capacity);
@@ -426,7 +449,8 @@ export class TaskTreeComponent implements Component, Focusable {
     if (currentIndex >= this.offset + capacity) this.offset = currentIndex - capacity + 1;
     this.offset = Math.max(0, Math.min(this.offset, Math.max(0, rows.length - capacity)));
     const summary = summaryLine(total, this.theme);
-    if (height < 5) return framedLines([rows[currentIndex] ? rowLine(state, rows[currentIndex], this.view, this.theme, innerWidth, now, statusWidth) : summary], `Taskbus · ${timeTotals(total, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
+    const changes = changeBars(this.source.history(), state, rows);
+    if (height < 5) return framedLines([rows[currentIndex] ? rowLine(state, rows[currentIndex], this.view, this.theme, innerWidth, now, statusWidth, changes) : summary], `Taskbus · ${timeTotals(total, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
     const lines = [summary];
     this.input.focused = this.focused && this.searching;
     if (showSearch) {
@@ -434,7 +458,7 @@ export class TaskTreeComponent implements Component, Focusable {
       else lines.push(this.theme.fg("muted", `Search: ${safeText(this.view.query)} (c clear)`));
     }
     if (!rows.length) lines.push(this.theme.fg("muted", "No matching nodes. Use task_manage to create tasks and checkpoints."));
-    else for (const row of rows.slice(this.offset, this.offset + capacity)) lines.push(rowLine(state, row, this.view, this.theme, innerWidth, now, statusWidth));
+    else for (const row of rows.slice(this.offset, this.offset + capacity)) lines.push(rowLine(state, row, this.view, this.theme, innerWidth, now, statusWidth, changes));
     for (const line of wrappedDetails.slice(this.detailOffset, this.detailOffset + detailCapacity)) lines.push(line.startsWith("Status timed out") ? timeoutColor(this.theme, line) : this.theme.fg(line.startsWith("Blocked:") ? "warning" : "muted", line));
     if (scrollingDetails) lines.push(this.theme.fg("dim", `Details ${this.detailOffset + 1}-${this.detailOffset + detailCapacity}/${wrappedDetails.length} · PgUp/PgDn scroll`));
     while (lines.length < bodyHeight - 1) lines.push("");

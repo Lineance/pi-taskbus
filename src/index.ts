@@ -134,6 +134,7 @@ export default function taskbus(pi: ExtensionAPI): void {
           state: () => store?.state,
           activeTasks: () => [...new Set(attribution.activeTasks())],
           failure: () => failure,
+          history: () => store?.history ?? [],
         }, view, theme, () => tui.terminal.rows);
         updatePanel = () => { panel.invalidate(); tui.requestRender(); };
         return panel;
