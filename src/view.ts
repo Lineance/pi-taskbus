@@ -153,14 +153,20 @@ function dependencyPresentation(state: State, id: string) {
 }
 
 export interface ChangeStat { added: number; removed: number }
-/** One checkpointChanges scan shared by every rendered row of a pass. */
-export function changeBars(history: readonly Envelope[], state: State, rows: TreeRow[]): Map<string, ChangeStat> {
+/** One journal pass accumulates per-checkpoint line totals; O(history) instead of O(rows × history) per render. */
+export function changeBars(history: readonly Envelope[], rows: TreeRow[]): Map<string, ChangeStat> {
   const map = new Map<string, ChangeStat>();
-  for (const row of rows) {
-    if (row.kind !== "checkpoint" || map.has(row.id)) continue;
-    const change = checkpointChanges(history, state, { checkpointId: row.id }).at(-1);
-    if (change && (change.addedLines || change.removedLines)) map.set(row.id, { added: change.addedLines, removed: change.removedLines });
+  const wanted = new Set(rows.filter((row) => row.kind === "checkpoint").map((row) => row.id));
+  if (!wanted.size) return map;
+  for (const envelope of history) {
+    const event = envelope.event;
+    if (event.type !== "work_recorded" || !event.files?.length || !wanted.has(event.checkpointId)) continue;
+    const stat = map.get(event.checkpointId) ?? { added: 0, removed: 0 };
+    stat.added += event.addedLines ?? 0;
+    stat.removed += event.removedLines ?? 0;
+    map.set(event.checkpointId, stat);
   }
+  for (const [id, stat] of map) if (!stat.added && !stat.removed) map.delete(id);
   return map;
 }
 /** Git-diffstat-style proportional bar, capped at eight characters. */
@@ -331,7 +337,7 @@ export class TaskPanelComponent implements Component {
     let start = Math.max(0, focus - Math.floor(capacity / 2));
     start = Math.min(start, Math.max(0, rows.length - capacity));
     const lines = [summaryLine(stat, this.theme)];
-    const changes = this.source.history ? changeBars(this.source.history(), state, rows) : undefined;
+    const changes = this.source.history ? changeBars(this.source.history(), rows) : undefined;
     if (height <= 4) {
       const row = rows[focus];
       return framedLines([row ? rowLine(state, row, panelView, this.theme, innerWidth, now, statusWidth, changes) : lines[0], lines[0]], `Taskbus · Task tree · ${timeTotals(stat, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
@@ -488,7 +494,7 @@ export class TaskTreeComponent implements Component, Focusable {
     if (currentIndex >= this.offset + capacity) this.offset = currentIndex - capacity + 1;
     this.offset = Math.max(0, Math.min(this.offset, Math.max(0, rows.length - capacity)));
     const summary = summaryLine(total, this.theme);
-    const changes = changeBars(this.source.history(), state, rows);
+    const changes = changeBars(this.source.history(), rows);
     if (height < 5) return framedLines([rows[currentIndex] ? rowLine(state, rows[currentIndex], this.view, this.theme, innerWidth, now, statusWidth, changes) : summary], `Taskbus · ${timeTotals(total, true)} · ${pageTitle(state, this.view)}`, this.theme, width, height);
     const lines = [summary];
     this.input.focused = this.focused && this.searching;

@@ -95,6 +95,52 @@ test("legacy journals with management-tool requirements replay sanitized, fresh 
   assert.deepEqual(store.state.checkpoints["CP-1"].requirements, []);
 });
 
+test("legacy journals sanitize management-tool rules in creation and split events", () => {
+  const envelope = (revision: number, event: Event): Envelope => ({ version: 1, semantics: 7, revision, timestamp: "2026-01-01T00:00:00.000Z", event });
+  const log: Envelope[] = [
+    envelope(1, { type: "initialized", config: DEFAULT_CONFIG }),
+    envelope(2, { type: "task_created", pageId: "P-1", title: "T", requirements: [{ tool: "task_manage", minCalls: 1 }], checkpoints: [{ title: "a", budgetSeconds: 120, requirements: { tool: "task_run", contains: "x" } }] }),
+    envelope(3, { type: "checkpoint_added", taskId: "T-1", title: "b", budgetSeconds: 120, requirements: { tool: "task_manage", contains: "y" } }),
+    envelope(4, { type: "checkpoint_split", id: "CP-1", parts: [{ title: "p1", budgetSeconds: 60, requirements: { tool: "task_manage", minCalls: 1 } }, { title: "p2", budgetSeconds: 60 }] }),
+    envelope(5, { type: "task_split", taskId: "T-1", groups: [{ title: "g1", checkpointIds: ["CP-3"], requirements: { tool: "task_run", minCalls: 1 } }, { title: "g2", checkpointIds: ["CP-4", "CP-2"] }] }),
+  ];
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  assert.deepEqual(restored.state.tasks["T-1"].requirements, []);
+  assert.deepEqual(restored.state.checkpoints["CP-1"].requirements, []);
+  assert.deepEqual(restored.state.checkpoints["CP-2"].requirements, []);
+  assert.deepEqual(restored.state.checkpoints["CP-3"].requirements, []);
+  const child = Object.values(restored.state.tasks).find((task) => task.parentId === "T-1");
+  assert.deepEqual(child?.requirements, []);
+});
+
+test("pre-rename verify fields restore as requirements and still gate", () => {
+  const envelope = (revision: number, event: Event): Envelope => ({ version: 1, semantics: 7, revision, timestamp: "2026-01-01T00:00:00.000Z", event });
+  const log: Envelope[] = [
+    envelope(1, { type: "initialized", config: DEFAULT_CONFIG }),
+    envelope(2, { type: "task_created", pageId: "P-1", title: "T", verify: [{ tool: "bash", contains: "npm test" }], checkpoints: [{ title: "a", budgetSeconds: 120, verify: { tool: "edit", minCalls: 1 } }] }),
+  ];
+  const restored = TaskStore.restore(log, DEFAULT_CONFIG, () => {});
+  assert.deepEqual(restored.state.tasks["T-1"].requirements, [{ tool: "bash", contains: "npm test" }]);
+  assert.deepEqual(restored.state.checkpoints["CP-1"].requirements, [{ tool: "edit", minCalls: 1 }]);
+  assert.throws(() => restored.commit({ type: "checkpoint_completed", id: "CP-1", summary: "x" }), /CP-1 requirements unmet/);
+});
+
+test("an empty requirements list clears rules", () => {
+  const { store } = setup([{ tool: "bash", contains: "npm test" }]);
+  const cleared = store.commit({ type: "requirements_changed", id: "T-1", requirements: [], reason: "清理" });
+  assert.deepEqual(store.state.tasks["T-1"].requirements, []);
+  assert.ok(cleared.notices.length >= 0);
+});
+
+test("current journals still reject management-tool requirements on replay", () => {
+  const envelope = (revision: number, event: Event): Envelope => ({ version: 1, semantics: 8, revision, timestamp: "2026-01-01T00:00:00.000Z", event });
+  const log: Envelope[] = [
+    envelope(1, { type: "initialized", config: DEFAULT_CONFIG }),
+    envelope(2, { type: "task_created", pageId: "P-1", title: "T", requirements: [{ tool: "task_manage", minCalls: 1 }], checkpoints: [{ title: "a", budgetSeconds: 120 }] }),
+  ];
+  assert.throws(() => TaskStore.restore(log, DEFAULT_CONFIG, () => {}), /never attributed/);
+});
+
 test("requirement validation, messages and serialization", () => {
   assert.throws(() => setup({ tool: "bash" }), /must specify contains or minCalls/);
   assert.throws(() => setup({ tool: "bash", minCalls: 0 }), /minCalls/);

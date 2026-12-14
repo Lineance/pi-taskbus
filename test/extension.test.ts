@@ -597,6 +597,44 @@ test("countdown reports follow threshold crossings when configured", async () =>
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); mock.timers.reset(); rmSync(h.dir, { recursive: true }); }
 });
 
+test("budget extensions report their allocation and restore threshold crossings", async () => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const h = harness();
+  try {
+    mkdirSync(join(h.dir, ".pi"), { recursive: true });
+    writeFileSync(join(h.dir, ".pi", "taskbus.json"), JSON.stringify({ countdownReports: [30, 10] }));
+    h.handlers.get("session_start")!({}, h.ctx);
+    const manage = (input: unknown) => h.tools.get("task_manage").execute("manage", input, undefined, undefined, h.ctx);
+    await manage({ action: "task_create", pageId: "P-1", title: "扩展任务", checkpoints: [{ title: "验收", budgetSeconds: 100 }] });
+    h.handlers.get("agent_start")!({}, h.ctx);
+    h.ctx.executeTool = async () => {
+      const event = { toolCallId: "leaf", parentToolCallId: "root", toolName: "read", input: {} };
+      h.handlers.get("tool_call")!(event, h.ctx);
+      h.handlers.get("tool_result")!(event, h.ctx);
+      h.handlers.get("tool_execution_end")!({ ...event, isError: false }, h.ctx);
+      return { result: { content: [{ type: "text", text: "ok" }], details: {} }, isError: false };
+    };
+    const run = (callId: string) => h.tools.get("task_run").execute(callId, { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: {} }, undefined, undefined, h.ctx);
+    const reports = () => h.messages.filter((m) => m.customType === "taskbus-countdown" && m.display === false).map((m) => m.content);
+    await run("r1");
+    assert.match(reports().at(-1)!, /CP-1 100s/);
+    mock.timers.tick(71_000);
+    await run("r2");
+    assert.match(reports().at(-1)!, /CP-1 29s \(crossed 30%\)/);
+    mock.timers.tick(30_000);
+    await assert.rejects(() => run("r3"), /timed out/);
+    await manage({ action: "budget_extend", checkpointId: "CP-1", budgetSeconds: 100 });
+    mock.timers.tick(71_000);
+    await run("r4");
+    // The extension's fresh allocation is reported on sight, without a stale crossing note.
+    assert.match(reports().at(-1)!, /CP-1 29s/);
+    assert.doesNotMatch(reports().at(-1)!, /crossed/);
+    mock.timers.tick(20_000);
+    await run("r5");
+    assert.match(reports().at(-1)!, /CP-1 9s \(crossed 10%\)/);
+  } finally { h.handlers.get("session_shutdown")!({}, h.ctx); mock.timers.reset(); rmSync(h.dir, { recursive: true }); }
+});
+
 test("countdownReports interval summarizes every N attributed calls", async () => {
   mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
   const h = harness();
@@ -734,6 +772,9 @@ test("prepareArguments repairs common shape mistakes before validation", () => {
     const run = h.tools.get("task_run").prepareArguments.bind(h.tools.get("task_run"));
     const parsed = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' }) as { args: { path: string } };
     assert.deepEqual(parsed.args, { path: "a.ts" });
+    const nested = run({ args: { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' } }) as { taskId?: string; args: { path: string } };
+    assert.deepEqual(nested.args, { path: "a.ts" });
+    assert.equal(nested.taskId, "T-1");
     const intact = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: { path: "a.ts" } }) as { args: { path: string } };
     assert.deepEqual(intact.args, { path: "a.ts" });
     assert.equal((run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: "[1]" }) as { args: unknown }).args, "[1]");

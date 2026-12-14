@@ -33,7 +33,11 @@ function lineCounts(toolName: string, input: unknown): { added: number; removed:
     if (endOld >= start) removed += endOld - start + 1;
   };
   if (toolName === "write") {
-    if (typeof value?.content === "string") added = value.content.split("\n").length;
+    if (typeof value?.content === "string") {
+      const lines = value.content.split("\n");
+      if (lines.length && lines.at(-1) === "") lines.pop();
+      added = lines.length;
+    }
   } else if (Array.isArray(value?.edits)) {
     for (const edit of value.edits as { oldText?: unknown; newText?: unknown }[]) pair(edit?.oldText, edit?.newText);
   } else pair(value?.oldText, value?.newText);

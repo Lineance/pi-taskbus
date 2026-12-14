@@ -112,7 +112,7 @@ export default function taskbus(pi: ExtensionAPI): void {
   function syncToolVisibility(): void {
     const names = ["task_manage", "task_run"];
     if (isEnabled()) {
-      if (releasedTools?.length) pi.setActiveTools([...pi.getActiveTools(), ...releasedTools]);
+      if (releasedTools?.length) pi.setActiveTools([...new Set([...pi.getActiveTools(), ...releasedTools])]);
       releasedTools = undefined;
       return;
     }
@@ -387,6 +387,8 @@ export default function taskbus(pi: ExtensionAPI): void {
       }
       assertMutationSafe(current.state, change, attribution.activeTasks(), current.history);
       const result = current.commit(change);
+      // A fresh extension reports its new allocation on sight again.
+      if (params.action === "budget_extend") reportedShares.delete(params.checkpointId);
       expire(ctx);
       schedule(ctx);
       refresh(ctx);
@@ -409,6 +411,13 @@ export default function taskbus(pi: ExtensionAPI): void {
       // Repair client-side double nesting: the entire input landed under args.
       const nested = input.args;
       if (nested && typeof nested === "object" && !Array.isArray(nested) && typeof (nested as { taskId?: unknown }).taskId === "string" && typeof (nested as { tool?: unknown }).tool === "string") {
+        const inner = (nested as { args?: unknown }).args;
+        if (typeof inner === "string") {
+          try {
+            const parsed: unknown = JSON.parse(inner);
+            if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return { ...nested, args: parsed } as Static<typeof RunSchema>;
+          } catch { /* validation reports the original shape */ }
+        }
         return nested as Static<typeof RunSchema>;
       }
       if (typeof input.args === "string") {

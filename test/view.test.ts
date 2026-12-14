@@ -360,7 +360,7 @@ test("rows show a proportional change bar for checkpoints with line counts", () 
   store.commit({ type: "work_recorded", taskId: "T-3", checkpointId: "CP-2", callId: "c1", tool: "edit", units: 1, isError: false, durationMs: 1, files: ["src/a.ts"], detail: "{}", addedLines: 30, removedLines: 6 });
   const row = treeRows(store.state, view).find((item) => item.id === "CP-2")!;
   const history = store.history;
-  const bars = changeBars(history, store.state, [row]);
+  const bars = changeBars(history, [row]);
   assert.deepEqual(bars.get("CP-2"), { added: 30, removed: 6 });
   const line = rowLine(store.state, row, view, theme, 120, Date.now(), undefined, bars);
   assert.match(line, /\+{7}\x1b\[39m\x1b\[31m-/);

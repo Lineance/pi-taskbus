@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+Replay hardening: the management-tool requirements tolerance now covers creation and split events (`task_created`, `checkpoint_added`, `checkpoint_split` parts, `task_split` groups) as well as requirements changes, so journals written before the rejection existed restore with those rules sanitized out instead of failing to load. Pre-rename journals replay `verify` rules as `requirements`, keeping restored gates binding.
+
+Budget extensions clear the countdown-report share memory (`countdownReports` threshold mode): the extended allocation reports on first sight and threshold crossings fire again instead of staying silent until the next restore.
+
+`task_run` repair also parses a stringified inner `args` inside double-nested inputs; `write` line counts ignore a trailing newline; panel change bars scan the journal once per render; re-enabling Taskbus no longer duplicates restored tool names in the active set. The `requirements` action and creation-time rules now accept an empty list — the documented clear behavior — instead of rejecting it.
+
 Journal semantics bumped to 8: requirements naming management tools (`task_manage`/`task_run`) are rejected at creation and when set, because such rules could never be satisfied; journals written before the rule existed replay with those rules sanitized out.
 
 Argument repair before schema validation: `task_manage` coerces numeric strings for `budgetSeconds` (top level, checkpoints, split parts), and `task_run` parses a stringified JSON `args` object and unwraps an input that landed entirely under `args`. Anything ambiguous passes through untouched so validation keeps reporting it.

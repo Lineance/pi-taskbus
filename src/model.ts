@@ -6,7 +6,8 @@ export interface Requirement { tool: string; contains?: string; minCalls?: numbe
 const REQUIREMENT_LIMITS = { tool: 100, contains: 200, minCalls: 10_000, rules: 10 };
 export function validateRequirements(value: unknown, label: string): Requirement[] {
   const items = Array.isArray(value) ? value : [value];
-  if (!items.length || items.length > REQUIREMENT_LIMITS.rules) throw new Error(`${label} must contain 1–${REQUIREMENT_LIMITS.rules} requirements`);
+  // An empty list clears rules; only an over-long list is rejected.
+  if (items.length > REQUIREMENT_LIMITS.rules) throw new Error(`${label} must contain at most ${REQUIREMENT_LIMITS.rules} requirements`);
   return items.map((raw, index) => {
     const name = `${label}[${index}]`;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${name} must be an object`);
@@ -28,6 +29,19 @@ export function validateRequirements(value: unknown, label: string): Requirement
       ...(rule.expectSuccess === true ? { expectSuccess: true } : {}),
     };
   });
+}
+/** Replay tolerance: journals written before the management-tool rejection sanitize such rules instead of failing. */
+function resolveRequirements(value: unknown, label: string, semantics: JournalSemantics): Requirement[] {
+  try {
+    return validateRequirements(value, label);
+  } catch (error) {
+    if (semantics >= JOURNAL_SEMANTICS) throw error;
+    const raw = Array.isArray(value) ? value : [value];
+    return raw.filter((rule) => {
+      const tool = (rule as { tool?: unknown } | null)?.tool;
+      return tool !== "task_manage" && tool !== "task_run";
+    }) as Requirement[];
+  }
 }
 export function describeRequirement(rule: Requirement): string {
   const parts = [rule.tool];
@@ -66,7 +80,7 @@ export function unmetRequirements(state: State, history: readonly Envelope[], re
 export interface NodeFields { ignored?: boolean; dependencies?: Dependency[]; dirtyReasons?: string[]; review?: string; requirements?: Requirement[] }
 export interface Page { id: string; title: string }
 // Missing budgets are only supported when replaying old journal entries.
-export interface CheckpointSpec { title: string; budgetSeconds?: number; dependencies?: Dependency[]; requirements?: Requirement | Requirement[] }
+export interface CheckpointSpec { title: string; budgetSeconds?: number; dependencies?: Dependency[]; requirements?: Requirement | Requirement[]; verify?: Requirement | Requirement[] }
 export function validateBudgetSeconds(seconds: unknown, max = MAX_BUDGET_SECONDS): number {
   if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > max) {
     throw new Error(`budgetSeconds must be a positive integer in seconds (max ${max})`);
@@ -124,10 +138,10 @@ export interface State {
   nextCheckpoint: number;
 }
 export interface Part extends CheckpointSpec { share?: number }
-export interface TaskGroup { title: string; checkpointIds: string[]; dependencies?: Dependency[]; requirements?: Requirement | Requirement[] }
+export interface TaskGroup { title: string; checkpointIds: string[]; dependencies?: Dependency[]; requirements?: Requirement | Requirement[]; verify?: Requirement | Requirement[] }
 export type Event =
   | { type: "initialized"; config: TaskbusConfig }
-  | { type: "task_created"; title: string; parentId?: string; pageId?: string; dependencies?: Dependency[]; requirements?: Requirement | Requirement[]; checkpoints: (string | CheckpointSpec)[] }
+  | { type: "task_created"; title: string; parentId?: string; pageId?: string; dependencies?: Dependency[]; requirements?: Requirement | Requirement[]; verify?: Requirement | Requirement[]; checkpoints: (string | CheckpointSpec)[] }
   | ({ type: "checkpoint_added"; taskId: string } & CheckpointSpec)
   | { type: "page_created"; title: string }
   | { type: "ignore_changed"; id: string; ignored: boolean; reason: string }
@@ -256,7 +270,9 @@ function validateWorkEligibility(state: State, checkpoint: Checkpoint, requireBu
   if (reasons.length) throw new Error(reasons.join("; "));
 }
 function addCheckpoint(state: State, task: LeafTask, spec: string | CheckpointSpec, semantics: JournalSemantics, effort = 0, sourceId?: string): Checkpoint {
-  const { title, budgetSeconds, dependencies, requirements } = typeof spec === "string" ? { title: spec, budgetSeconds: undefined, dependencies: undefined, requirements: undefined } : spec;
+  const { title, budgetSeconds, dependencies, requirements: specRequirements, verify } = typeof spec === "string" ? { title: spec, budgetSeconds: undefined, dependencies: undefined, requirements: undefined, verify: undefined } : spec;
+  // Pre-rename journals carry verify rules; map them on replay so gates survive restoration.
+  const requirements = specRequirements ?? (semantics < JOURNAL_SEMANTICS ? verify : undefined);
   const max = semantics >= 5 ? state.config.maxBudgetSeconds : MAX_BUDGET_SECONDS;
   const budgetsOff = state.config.budgetsEnabled === false;
   // Budgets are mandatory for current sessions unless the session disabled time budgets.
@@ -264,7 +280,7 @@ function addCheckpoint(state: State, task: LeafTask, spec: string | CheckpointSp
     ? (budgetSeconds === undefined && budgetsOff ? undefined : validateBudgetSeconds(budgetSeconds, max))
     : undefined;
   const id = `CP-${state.nextCheckpoint++}`;
-  const checkpoint: Checkpoint = { id, taskId: task.id, title: text(title, "Checkpoint title"), status: "pending", effort, reminders: {}, ...(budget === undefined ? {} : { budgetSeconds: budget }), ...(dependencies === undefined ? {} : { dependencies: structuredClone(dependencies) }), ...(requirements === undefined ? {} : { requirements: validateRequirements(requirements, "requirements") }), ...(sourceId ? { sourceId } : {}) };
+  const checkpoint: Checkpoint = { id, taskId: task.id, title: text(title, "Checkpoint title"), status: "pending", effort, reminders: {}, ...(budget === undefined ? {} : { budgetSeconds: budget }), ...(dependencies === undefined ? {} : { dependencies: structuredClone(dependencies) }), ...(requirements === undefined ? {} : { requirements: resolveRequirements(requirements, "requirements", semantics) }), ...(sourceId ? { sourceId } : {}) };
   state.checkpoints[id] = checkpoint;
   task.checkpointIds.push(id);
   return checkpoint;
@@ -326,7 +342,8 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       if (parent && event.pageId && event.pageId !== pageId) throw new Error("Child tasks inherit their parent page");
       const id = `T-${state.nextTask++}`;
       const task: LeafTask = { kind: "leaf", id, title: text(event.title, "Task title"), checkpointIds: [], ...(parent ? { parentId: parent.id } : {}) };
-      if (event.requirements !== undefined) task.requirements = validateRequirements(event.requirements, "requirements");
+      const legacyRules = event.requirements ?? (semantics < JOURNAL_SEMANTICS ? event.verify : undefined);
+      if (legacyRules !== undefined) task.requirements = resolveRequirements(legacyRules, "requirements", semantics);
       state.tasks[id] = task;
       state.pageByTask[id] = pageId;
       task.dependencies = structuredClone(event.dependencies);
@@ -459,7 +476,8 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       state.tasks[source.id] = branch;
       for (const group of event.groups) {
         const id = `T-${state.nextTask++}`;
-        const child: LeafTask = { kind: "leaf", id, title: text(group.title, "Child task title"), parentId: branch.id, dependencies: structuredClone(group.dependencies), checkpointIds: [...group.checkpointIds], ...(group.requirements !== undefined ? { requirements: validateRequirements(group.requirements, "requirements") } : {}) };
+        const groupRules = group.requirements ?? (semantics < JOURNAL_SEMANTICS ? group.verify : undefined);
+        const child: LeafTask = { kind: "leaf", id, title: text(group.title, "Child task title"), parentId: branch.id, dependencies: structuredClone(group.dependencies), checkpointIds: [...group.checkpointIds], ...(groupRules !== undefined ? { requirements: resolveRequirements(groupRules, "requirements", semantics) } : {}) };
         state.tasks[id] = child;
         state.pageByTask[id] = state.pageByTask[branch.id];
         branch.childIds.push(id);
@@ -491,18 +509,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       assertLive(state, event.id);
       const node = getNode(state, event.id);
       // The management-tool rejection landed after journals were written; legacy events keep sanitized rules.
-      let rules: Requirement[];
-      try {
-        rules = validateRequirements(event.requirements, "requirements");
-      } catch (error) {
-        if (semantics >= 8) throw error;
-        const raw = Array.isArray(event.requirements) ? event.requirements : [event.requirements];
-        rules = raw.filter((rule) => {
-          const tool = (rule as { tool?: unknown }).tool;
-          return tool !== "task_manage" && tool !== "task_run";
-        }) as Requirement[];
-      }
-      node.requirements = rules;
+      node.requirements = resolveRequirements(event.requirements, "requirements", semantics);
       node.review = text(event.reason, "Requirements change reason");
       markDirty(state, event.id, "Requirements changed; refresh required");
       break;
