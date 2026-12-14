@@ -105,7 +105,7 @@ Checkpoint splits use at least two parts, each with `title` and `budgetSeconds`.
 
 ## Countdown report frequency
 
-`countdownReports` controls the after-call countdown summaries injected for the agent. The default `1` reports after every attributed call — the original behavior. Set an array such as `[30, 10]` to report only when a running checkpoint's remaining share of its allocation crosses 30% or 10% (several thresholds crossed in one call are merged into one message), a number such as `5` to summarize every 5th attributed call, or `[]` to disable the summaries. Threshold and interval modes also report a first sight after each budget start, forced countdown start, or session restore. Timeout notices are unaffected.
+`countdownReports` controls the after-call countdown summaries injected for the agent. The default `1` reports after every attributed call — the original behavior. Set an array such as `[30, 10]` to report only when a running checkpoint's remaining share of its allocation crosses 30% or 10% (several thresholds crossed in one call are merged into one message), a number such as `5` to summarize every 5th attributed call, or `[]` to disable the summaries. Threshold and interval modes also report a first sight after each budget start, forced countdown start, or session restore. Threshold shares need a known allocation: checkpoints without a stored budget only get the first-sight report. Timeout notices are unaffected.
 
 ## Configuration
 
