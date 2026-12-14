@@ -83,6 +83,6 @@ test("paged dependent work recovers with new journal semantics and preserved dir
     const replayed = TaskStore.restore(entries, DEFAULT_CONFIG, () => {});
     assert.deepEqual(replayed.state, resumed.state);
     assert.ok(replayed.state.checkpoints["CP-2"].dirtyReasons?.length);
-    assert.ok(entries.every((entry) => entry.semantics === 7));
+    assert.ok(entries.every((entry) => entry.semantics === 8));
   } finally { rmSync(dir, { recursive: true }); }
 });

@@ -18,6 +18,9 @@ export function validateRequirements(value: unknown, label: string): Requirement
     if (minCalls !== undefined && (typeof minCalls !== "number" || !Number.isInteger(minCalls) || minCalls < 1 || minCalls > REQUIREMENT_LIMITS.minCalls)) throw new Error(`${name}.minCalls must be a positive integer`);
     if (contains === undefined && minCalls === undefined) throw new Error(`${name} must specify contains or minCalls`);
     if (rule.expectSuccess !== undefined && typeof rule.expectSuccess !== "boolean") throw new Error(`${name}.expectSuccess must be a boolean`);
+    if (rule.tool === "task_manage" || rule.tool === "task_run") {
+      throw new Error(`${name}.tool must be a work tool: management tools are never attributed, so such requirements could never be satisfied`);
+    }
     return {
       tool: rule.tool.trim(),
       ...(contains !== undefined ? { contains } : {}),
@@ -146,8 +149,8 @@ export type Event =
   | { type: "countdowns_paused" }
   | { type: "countdowns_resumed" }
   | { type: "work_recorded"; taskId: string; checkpointId: string; callId: string; tool: string; units: 0 | 1; isError: boolean; durationMs: number; detail?: string; files?: string[]; addedLines?: number; removedLines?: number };
-const JOURNAL_SEMANTICS = 7;
-type JournalSemantics = 1 | 2 | 3 | 4 | 5 | 6 | typeof JOURNAL_SEMANTICS;
+const JOURNAL_SEMANTICS = 8;
+type JournalSemantics = 1 | 2 | 3 | 4 | 5 | 6 | 7 | typeof JOURNAL_SEMANTICS;
 export interface Envelope {
   version: 1;
   semantics?: Exclude<JournalSemantics, 1>;
@@ -487,7 +490,19 @@ export function transition(previous: State, event: Event, semantics: JournalSema
     case "requirements_changed": {
       assertLive(state, event.id);
       const node = getNode(state, event.id);
-      node.requirements = validateRequirements(event.requirements, "requirements");
+      // The management-tool rejection landed after journals were written; legacy events keep sanitized rules.
+      let rules: Requirement[];
+      try {
+        rules = validateRequirements(event.requirements, "requirements");
+      } catch (error) {
+        if (semantics >= 8) throw error;
+        const raw = Array.isArray(event.requirements) ? event.requirements : [event.requirements];
+        rules = raw.filter((rule) => {
+          const tool = (rule as { tool?: unknown }).tool;
+          return tool !== "task_manage" && tool !== "task_run";
+        }) as Requirement[];
+      }
+      node.requirements = rules;
       node.review = text(event.reason, "Requirements change reason");
       markDirty(state, event.id, "Requirements changed; refresh required");
       break;
@@ -729,7 +744,7 @@ export class TaskStore {
     const played: Envelope[] = [];
     for (const raw of entries) {
       const envelope = raw as Envelope;
-      if (!envelope || envelope.version !== 1 || (envelope.semantics !== undefined && envelope.semantics !== 2 && envelope.semantics !== 3 && envelope.semantics !== 4 && envelope.semantics !== 5 && envelope.semantics !== 6 && envelope.semantics !== JOURNAL_SEMANTICS) || envelope.revision !== store.state.revision + 1 || !envelope.event) {
+      if (!envelope || envelope.version !== 1 || (envelope.semantics !== undefined && envelope.semantics !== 2 && envelope.semantics !== 3 && envelope.semantics !== 4 && envelope.semantics !== 5 && envelope.semantics !== 6 && envelope.semantics !== 7 && envelope.semantics !== JOURNAL_SEMANTICS) || envelope.revision !== store.state.revision + 1 || !envelope.event) {
         throw new Error("Invalid Taskbus session journal version or revision");
       }
       const now = (envelope.semantics ?? 1) >= 3 ? Date.parse(envelope.timestamp) : 0;

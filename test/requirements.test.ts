@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CONFIG } from "../src/config.ts";
-import { TaskStore, describeRequirement, unmetRequirements, type CheckpointSpec, type Envelope, type Requirement } from "../src/model.ts";
+import { TaskStore, describeRequirement, transition, unmetRequirements, type CheckpointSpec, type Envelope, type Event, type Requirement } from "../src/model.ts";
 import { serializePageTree } from "../src/serialize.ts";
 
 function setup(verify?: Requirement | Requirement[], checkpoints: CheckpointSpec[] = [{ title: "a", budgetSeconds: 120 }, { title: "b", budgetSeconds: 120 }]) {
@@ -81,6 +81,18 @@ test("checkpoint splits drop uncarried verify rules with a notice", () => {
   assert.ok(result.notices.some((notice) => /requirements were dropped/.test(notice)));
   const parts = result.ids.slice(1).map((id) => store.state.checkpoints[id]);
   assert.equal(parts.every((part) => part.requirements === undefined), true);
+});
+
+test("legacy journals with management-tool requirements replay sanitized, fresh ones reject", () => {
+  const log: Envelope[] = [];
+  const store = new TaskStore(DEFAULT_CONFIG, (entry) => log.push(structuredClone(entry)));
+  store.commit({ type: "initialized", config: DEFAULT_CONFIG });
+  store.commit({ type: "task_created", pageId: "P-1", title: "T", checkpoints: [{ title: "a", budgetSeconds: 120 }] });
+  const legacy: Event = { type: "requirements_changed", id: "CP-1", requirements: [{ tool: "task_manage", minCalls: 1 }], reason: "pre-validation era" };
+  // Fresh commits reject; the replay path with older semantics sanitizes instead of throwing.
+  assert.throws(() => store.commit(structuredClone(legacy)), /never attributed/);
+  store.state = transition(store.state, structuredClone(legacy), 7, Date.now(), log).state;
+  assert.deepEqual(store.state.checkpoints["CP-1"].requirements, []);
 });
 
 test("requirement validation, messages and serialization", () => {
