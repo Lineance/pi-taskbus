@@ -87,8 +87,6 @@ test("requirement validation, messages and serialization", () => {
   assert.throws(() => setup({ tool: "bash" }), /must specify contains or minCalls/);
   assert.throws(() => setup({ tool: "bash", minCalls: 0 }), /minCalls/);
   assert.throws(() => setup({ contains: "x" } as unknown as Requirement), /tool/);
-  assert.throws(() => setup({ tool: "task_manage", minCalls: 1 }), /never attributed/);
-  assert.throws(() => setup({ tool: "task_run", contains: "x" } as unknown as Requirement), /never attributed/);
   assert.equal(describeRequirement({ tool: "bash", contains: "npm test", expectSuccess: true }), "bash containing 'npm test' with success");
   assert.equal(describeRequirement({ tool: "read", minCalls: 3 }), "read at least 3 calls");
   const { store, log } = setup([{ tool: "bash", contains: "npm test" }]);

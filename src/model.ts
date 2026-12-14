@@ -18,9 +18,6 @@ export function validateRequirements(value: unknown, label: string): Requirement
     if (minCalls !== undefined && (typeof minCalls !== "number" || !Number.isInteger(minCalls) || minCalls < 1 || minCalls > REQUIREMENT_LIMITS.minCalls)) throw new Error(`${name}.minCalls must be a positive integer`);
     if (contains === undefined && minCalls === undefined) throw new Error(`${name} must specify contains or minCalls`);
     if (rule.expectSuccess !== undefined && typeof rule.expectSuccess !== "boolean") throw new Error(`${name}.expectSuccess must be a boolean`);
-    if (rule.tool === "task_manage" || rule.tool === "task_run") {
-      throw new Error(`${name}.tool must be a work tool: management tools are never attributed, so such requirements could never be satisfied`);
-    }
     return {
       tool: rule.tool.trim(),
       ...(contains !== undefined ? { contains } : {}),
