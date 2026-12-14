@@ -515,3 +515,20 @@ test("/taskbus edit --file prefills from disk and a disabled taskbus blocks edit
     assert.equal(h.messages.length, 1);
   } finally { h.handlers.get("session_shutdown")!({}, h.ctx); rmSync(h.dir, { recursive: true }); }
 });
+
+test("/taskbus argument completions list subcommands and the --file switch", () => {
+  const h = harness();
+  try {
+    h.handlers.get("session_start")!({}, h.ctx);
+    const complete = (prefix: string) => { const items = h.commands.get("taskbus").getArgumentCompletions(prefix); return items === null ? null : items.map((item: { label: string }) => item.label); };
+    assert.deepEqual(complete(""), ["on", "off", "edit", "edit --file <path>", "json", "history", "recover"]);
+    assert.deepEqual(complete("o"), ["on", "off"]);
+    assert.deepEqual(complete("edit"), ["edit", "edit --file <path>"]);
+    assert.deepEqual(complete("edit "), ["--file <path>"]);
+    assert.deepEqual(complete("edit --file plan.md"), null);
+    assert.deepEqual(complete("json"), ["json"]);
+    assert.deepEqual(complete("zzz"), null);
+    // values replace the whole argument text
+    assert.equal(h.commands.get("taskbus").getArgumentCompletions("o")[0].value, "on ");
+  } finally { rmSync(h.dir, { recursive: true }); }
+});

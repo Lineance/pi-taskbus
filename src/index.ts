@@ -12,6 +12,7 @@ import { Attribution } from "./attribution.ts";
 import { DEFAULT_CONFIG, MAX_BUDGET_SECONDS, loadConfig } from "./config.ts";
 import { TaskStore, assertMutationSafe, countdownDeadline, countdownNow, secondsRemaining, validateBudgetSeconds, nodeState, availableWork, metrics, type Event } from "./model.ts";
 import { TIMER_TICK_MS, CountdownPrompt, TaskPanelComponent, TaskTreeComponent, newViewState, navigateTree, selectedPage, switchPage, overlayHeight, safeText, treeRows } from "./view.ts";
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
 
 export const ENTRY_TYPE = "pi-taskbus.event.v1";
 const MANAGEMENT = new Set(["task_manage"]);
@@ -505,8 +506,31 @@ export default function taskbus(pi: ExtensionAPI): void {
     } catch (error) { ctx.ui.notify(`Taskbus: ${safeText((error as Error).message)}`, "warning"); }
   }
 
+const TASKBUS_SUBCOMMANDS: AutocompleteItem[] = [
+  { value: "on ", label: "on", description: "Enable Taskbus; declare its tools and restore the tree" },
+  { value: "off ", label: "off", description: "Disable Taskbus; release tools, hide the tree, freeze timers" },
+  { value: "edit ", label: "edit", description: "Edit the current page's plan as text" },
+  { value: "edit --file ", label: "edit --file <path>", description: "Pre-fill the plan editor from a file" },
+  { value: "json ", label: "json", description: "Inspect task state as JSON" },
+  { value: "history ", label: "history", description: "Show recent task events" },
+  { value: "recover ", label: "recover", description: "Retry pending work accounting" },
+];
+function taskbusArgumentCompletions(prefix: string): AutocompleteItem[] | null {
+  const text = prefix.trimStart();
+  if (!text.includes(" ")) {
+    const items = TASKBUS_SUBCOMMANDS.filter((item) => item.label.startsWith(text));
+    return items.length ? items : null;
+  }
+  if (text.startsWith("edit")) {
+    const rest = text.slice("edit".length).trim();
+    return rest === "" ? [{ value: "edit --file ", label: "--file <path>", description: "Pre-fill the plan editor from a file" }] : null;
+  }
+  return null;
+}
+
   pi.registerCommand("taskbus", {
     description: "Open the task tree (jk move, hl fold/unfold, t timer, Esc close); /taskbus on|off toggles Taskbus; edit [--file path] opens the plan in an editor; json or history inspects data",
+    getArgumentCompletions: taskbusArgumentCompletions,
     handler: async (args, ctx) => {
       const sub = args.trim();
       if (sub === "on" || sub === "off") { await toggleEnabled(sub === "on", ctx); return; }
