@@ -8,7 +8,7 @@ function dependencyHint(node: { dependencies?: { id: string; kind: string }[] })
   return node.dependencies?.length ? ` deps: ${node.dependencies.map((edge) => `${edge.kind} ${edge.id}`).join(", ")}` : "";
 }
 
-function checkpointLine(state: State, checkpoint: Checkpoint, now: number, history: readonly Envelope[]): string {
+function checkpointLine(state: State, checkpoint: Checkpoint, now: number, history: readonly Envelope[], depth: number): string {
   const status = nodeState(state, checkpoint.id);
   const times = checkpointTimes(checkpoint, now);
   const parts = [`- [${checkpoint.id}] ${checkpoint.title} [${statusLabel(status.completion)}${status.dirty ? ", dirty" : ""}]`];
@@ -21,7 +21,7 @@ function checkpointLine(state: State, checkpoint: Checkpoint, now: number, histo
     const met = checkpoint.requirements.length - unmetRequirements(state, history, checkpoint.requirements, { checkpointId: checkpoint.id }).length;
     parts.push(`(requirements ${met}/${checkpoint.requirements.length})`);
   }
-  return "  ".repeat(1) + parts.join(" ") + dependencyHint(checkpoint);
+  return "  ".repeat(depth) + parts.join(" ") + dependencyHint(checkpoint);
 }
 
 /**
@@ -42,7 +42,7 @@ export function serializePageTree(state: State, pageId: string, now = Date.now()
     const label = statusLabel(status.completion);
     const parts = [`[${task.id}] ${task.title} [${label} ${counts.completed + counts.ignored}/${counts.total}${status.dirty ? ", dirty" : ""}]`];
     lines.push("  ".repeat(depth) + "- " + parts.join(" ") + dependencyHint(task));
-    for (const checkpointId of task.kind === "leaf" ? task.checkpointIds : []) lines.push(checkpointLine(state, state.checkpoints[checkpointId], now, history));
+    for (const checkpointId of task.kind === "leaf" ? task.checkpointIds : []) lines.push(checkpointLine(state, state.checkpoints[checkpointId], now, history, depth + 1));
     if (task.kind === "branch") for (const childId of task.childIds) walk(childId, depth + 1);
   };
   for (const rootId of rootIds) walk(rootId, 0);

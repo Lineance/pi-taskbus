@@ -996,7 +996,7 @@ export function checkpointChanges(history: readonly Envelope[], state: State, op
   const byCheckpoint = new Map<string, ChangeEntry>();
   for (const envelope of history) {
     const event = envelope.event;
-    if (event.type !== "work_recorded" || !event.files?.length) continue;
+    if (event.type !== "work_recorded" || event.isError || !event.files?.length) continue;
     if (options.checkpointId && event.checkpointId !== options.checkpointId) continue;
     if (options.taskId && event.taskId !== options.taskId) continue;
     const entry = byCheckpoint.get(event.checkpointId) ?? { checkpointId: event.checkpointId, taskId: event.taskId, files: [], calls: 0, addedLines: 0, removedLines: 0 };

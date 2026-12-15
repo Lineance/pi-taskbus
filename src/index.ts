@@ -316,6 +316,10 @@ export default function taskbus(pi: ExtensionAPI): void {
       event.systemPromptOptions.sections["taskbus"] = "Taskbus is off: work tools run unrestricted; /taskbus on re-enables planning and attribution.";
       return;
     }
+    if (!pi.getActiveTools().includes("task_run")) {
+      // Restricted subagent session: the gateway is stood down, so skip attribution guidance and metrics.
+      return;
+    }
     const current = ready();
     // Metrics live in a display:false message instead of the system section so the section stays byte-identical across turns (prompt-cache friendly).
     pi.sendMessage({ customType: "taskbus-countdown", content: `Taskbus summary: ${JSON.stringify(metrics(current.state))}`, display: false }, { triggerTurn: false });
@@ -432,18 +436,25 @@ export default function taskbus(pi: ExtensionAPI): void {
     prepareArguments(args) {
       const input = (args ?? {}) as { args?: unknown };
       // Repair client-side double nesting: the entire input landed under args.
+      // Only unpack when the outer call lacks routing fields and the inner object is complete;
+      // otherwise leave it for normal validation (a real delegate-style call keeps its shape).
       const nested = input.args;
-      if (nested && typeof nested === "object" && !Array.isArray(nested) && typeof (nested as { taskId?: unknown }).taskId === "string" && typeof (nested as { tool?: unknown }).tool === "string") {
-        const inner = (nested as { args?: unknown }).args;
-        if (typeof inner === "string") {
-          try {
-            const parsed: unknown = JSON.parse(inner);
-            if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return { ...nested, args: parsed } as Static<typeof RunSchema>;
-          } catch { /* validation reports the original shape */ }
+      const outer = input as { taskId?: unknown; checkpointId?: unknown; tool?: unknown };
+      if (nested && typeof nested === "object" && !Array.isArray(nested) && outer.taskId === undefined && outer.tool === undefined) {
+        const inner = nested as { taskId?: unknown; tool?: unknown; args?: unknown };
+        const innerComplete = typeof inner.taskId === "string" && typeof inner.tool === "string" && inner.args !== undefined;
+        if (innerComplete) {
+          const stringified = (nested as { args?: unknown }).args;
+          if (typeof stringified === "string") {
+            try {
+              const parsed: unknown = JSON.parse(stringified);
+              if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return { ...nested, args: parsed } as Static<typeof RunSchema>;
+            } catch { /* validation reports the original shape */ }
+          }
+          return nested as Static<typeof RunSchema>;
         }
-        return nested as Static<typeof RunSchema>;
       }
-      if (typeof input.args === "string") {
+      if (typeof input.args === "string" && outer.taskId === undefined && outer.tool === undefined) {
         try {
           const parsed: unknown = JSON.parse(input.args);
           if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) return { ...(args as object), args: parsed } as Static<typeof RunSchema>;

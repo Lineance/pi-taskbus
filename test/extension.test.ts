@@ -789,13 +789,15 @@ test("prepareArguments repairs common shape mistakes before validation", () => {
     assert.equal((manage({ action: "complete", checkpointId: "CP-1", summary: "ok" }) as { checkpointId: unknown }).checkpointId, "CP-1");
     // task_run parses stringified args objects; anything else passes through.
     const run = h.tools.get("task_run").prepareArguments.bind(h.tools.get("task_run"));
-    const parsed = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' }) as { args: { path: string } };
-    assert.deepEqual(parsed.args, { path: "a.ts" });
+    // The stringified-args repair only fires for a double-nested envelope (outer lacks routing fields).
     const nested = run({ args: { taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' } }) as { taskId?: string; args: { path: string } };
     assert.deepEqual(nested.args, { path: "a.ts" });
     assert.equal(nested.taskId, "T-1");
-    const intact = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: { path: "a.ts" } }) as { args: { path: string } };
-    assert.deepEqual(intact.args, { path: "a.ts" });
+    // A legitimate outer call with stringified args passes through for normal validation.
+    const passthrough = run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: '{"path":"a.ts"}' }) as { args: unknown };
+    assert.equal(passthrough.args, '{"path":"a.ts"}', "outer routing fields suppress the parse");
+    const intact = JSON.stringify(run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: { path: "a.ts" } }));
+    assert.equal(intact, JSON.stringify({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: { path: "a.ts" } }));
     assert.equal((run({ taskId: "T-1", checkpointId: "CP-1", tool: "read", args: "[1]" }) as { args: unknown }).args, "[1]");
   } finally { rmSync(h.dir, { recursive: true }); }
 });
