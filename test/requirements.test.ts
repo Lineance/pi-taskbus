@@ -154,3 +154,34 @@ test("requirement validation, messages and serialization", () => {
   const unmet = unmetRequirements(store.state, log, [{ tool: "bash", contains: "npm test" }, { tool: "read", minCalls: 2 }], { taskId: "T-1" });
   assert.deepEqual(unmet, ["read at least 2 calls (0/2 matched calls)"]);
 });
+
+test("ancestor completion gates fire regardless of sibling completion order", () => {
+  for (const order of ["A-first", "B-first"]) {
+    const log: Envelope[] = [];
+    const store = new TaskStore(DEFAULT_CONFIG, (entry) => log.push(structuredClone(entry)));
+    store.commit({ type: "initialized", config: DEFAULT_CONFIG });
+    store.commit({ type: "task_created", pageId: "P-1", title: "branch", requirements: [{ tool: "bash", contains: "npm test", expectSuccess: true }], checkpoints: [{ title: "a", budgetSeconds: 60 }, { title: "b", budgetSeconds: 60 }] });
+    store.commit({ type: "task_split", taskId: "T-1", groups: [{ title: "A", checkpointIds: ["CP-1"], requirements: [{ tool: "read", minCalls: 1 }] }, { title: "B", checkpointIds: ["CP-2"] }] });
+    // Satisfy child A's own rule, then complete it.
+    call(store, "read", "{}", false, "CP-1", undefined, "T-2");
+    store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "a" });
+    // Finishing the branch requires the branch's bash evidence, whichever child finishes last.
+    assert.throws(() => store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "b" }), /T-1 requirements unmet.*npm test/);
+    call(store, "bash", "npm test", false, "CP-2", undefined, "T-3");
+    store.commit({ type: "checkpoint_completed", id: "CP-2", summary: "b" });
+  }
+});
+
+test("refresh keep on a done checkpoint against new requirements requires evidence", () => {
+  const { store, log } = setup();
+  store.commit({ type: "work_recorded", taskId: "T-1", checkpointId: "CP-1", callId: "c1", tool: "edit", units: 1, isError: false, durationMs: 1, detail: "{}" });
+  store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "done" });
+  store.commit({ type: "requirements_changed", id: "CP-1", requirements: [{ tool: "bash", contains: "npm test", expectSuccess: true }], reason: "add acceptance" });
+  assert.throws(() => store.commit({ type: "node_refreshed", id: "CP-1", outcome: "keep", summary: "keep" }), /requirements unmet.*Use reopen/);
+  // Redo path: reopen clears done, refresh clears dirty (pending refresh needs no keep verdict),
+  // attributed evidence lands, and the re-completion now passes the new rule.
+  store.commit({ type: "checkpoint_reopened", id: "CP-1", reason: "provide evidence" });
+  store.commit({ type: "node_refreshed", id: "CP-1", summary: "re-reviewed under the new rule" });
+  call(store, "bash", "npm test", false, "CP-1");
+  store.commit({ type: "checkpoint_completed", id: "CP-1", summary: "redone with evidence" });
+});

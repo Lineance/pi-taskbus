@@ -397,22 +397,24 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       checkpoint.status = "done";
       delete checkpoint.forcedCountdown;
       checkpoint.summary = text(event.summary, "Completion summary");
-      // Nearest binding task gate: only fires when this completion would finish the task.
+      // Every requirement-bearing task on the ancestor chain that just became done gates this completion,
+      // regardless of which sibling finished last; completion order must not change the verdict.
       if (!legacy) {
-        let walker: Task | undefined = state.tasks[checkpoint.taskId];
         let chainHasRequirements = checkpoint.requirements?.length !== undefined && checkpoint.requirements.length > 0;
-        let gated = false;
+        const finishedWithRules: Task[] = [];
+        let walker: Task | undefined = state.tasks[checkpoint.taskId];
         while (walker) {
-          if (walker.requirements?.length && nodeState(state, walker.id).done) {
-            const unmet = unmetRequirements(state, journal, walker.requirements, { taskId: walker.id });
-            if (unmet.length) throw new Error(`${walker.id} requirements unmet: ${unmet.join("; ")}`);
-            gated = true;
-            break;
+          if (walker.requirements?.length) {
+            chainHasRequirements = true;
+            if (nodeState(state, walker.id).done) finishedWithRules.push(walker);
           }
-          if (walker.requirements?.length) chainHasRequirements = true;
           walker = walker.parentId ? state.tasks[walker.parentId] : undefined;
         }
-        if (!chainHasRequirements && !gated) {
+        for (const task of finishedWithRules) {
+          const unmet = unmetRequirements(state, journal, task.requirements!, { taskId: task.id });
+          if (unmet.length) throw new Error(`${task.id} requirements unmet: ${unmet.join("; ")}`);
+        }
+        if (!chainHasRequirements) {
           // Sessions that never declare requirements keep the original silent behavior.
           const usesRequirements = Object.values(state.tasks).some((task) => task.requirements?.length) || Object.values(state.checkpoints).some((entry) => entry.requirements?.length);
           if (usesRequirements) {
@@ -534,6 +536,18 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       if (nodeState(state, event.id).certainty === "ignored") throw new Error("Restore ignored node before refresh");
       if (event.dependencies !== undefined) node.dependencies = structuredClone(event.dependencies);
       validateDependencies(state, event.id);
+      // Keeping a done result against freshly (re)declared requirements requires matching evidence.
+      if (!legacy && journal) {
+        if (checkpoint?.requirements?.length && checkpoint.status === "done") {
+          const unmet = unmetRequirements(state, journal, checkpoint.requirements, { checkpointId: checkpoint.id });
+          if (unmet.length) throw new Error(`${checkpoint.id} requirements unmet: ${unmet.join("; ")}. Use reopen to provide the evidence, then complete again.`);
+        }
+        const doneTask = !checkpoint && state.tasks[event.id]?.requirements?.length && nodeState(state, event.id).done ? state.tasks[event.id] : undefined;
+        if (doneTask) {
+          const unmet = unmetRequirements(state, journal, doneTask.requirements!, { taskId: doneTask.id });
+          if (unmet.length) throw new Error(`${doneTask.id} requirements unmet: ${unmet.join("; ")}. Use reopen to provide the evidence, then complete again.`);
+        }
+      }
       for (const edge of node.dependencies ?? []) {
         const status = nodeState(state, edge.id);
         if (status.dirty || status.certainty === "ignored" || isArchived(state, edge.id)) throw new Error(`Refresh prerequisite ${edge.id} first or replace it`);
