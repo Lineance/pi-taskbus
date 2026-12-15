@@ -34,7 +34,12 @@ export function createRunRenderers(): ToolRenderers {
     }
     return renderers.get(name);
   }
-  function delegate(context: RenderContext, args: RunArgs, slot: "call" | "result"): RenderContext {
+  function delegate(context: RenderContext, rawArgs: RunArgs, slot: "call" | "result"): RenderContext {
+    // Repair client-side double nesting the same way the tool's prepareArguments does.
+    const nested = rawArgs.args;
+    const args = nested && typeof nested === "object" && !Array.isArray(nested) && typeof (nested as RunArgs).taskId === "string" && typeof (nested as RunArgs).tool === "string"
+      ? (nested as RunArgs)
+      : rawArgs;
     let child = context.state.taskbusDelegate as DelegateState | undefined;
     if (!child || child.tool !== args.tool) {
       child = { tool: args.tool ?? "", state: {} };
@@ -57,7 +62,10 @@ export function createRunRenderers(): ToolRenderers {
   return {
     renderShell: "self",
     renderCall(raw, theme, context) {
-      const args = raw as RunArgs;
+      const nested = (raw as RunArgs).args;
+      const args = nested && typeof nested === "object" && !Array.isArray(nested) && typeof (nested as RunArgs).taskId === "string" && typeof (nested as RunArgs).tool === "string"
+        ? (nested as RunArgs)
+        : (raw as RunArgs);
       const renderers = resolve(args.tool ?? "", context.cwd);
       const childContext = delegate(context, args, "call");
       const child = renderers?.renderCall?.(args.args ?? {}, theme, childContext)

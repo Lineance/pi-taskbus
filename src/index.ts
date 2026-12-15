@@ -28,7 +28,8 @@ const VerifySchema = Type.Object({
   expectSuccess: Type.Optional(Type.Boolean()),
 });
 const Verify = Type.Union([VerifySchema, Type.Array(VerifySchema, { maxItems: 10 })]);
-const checkpointFields = { title: string(), budgetSeconds: BudgetSchema, dependencies: Type.Optional(Dependencies()), requirements: Type.Optional(Verify) };
+// budgetSeconds is optional at the schema boundary; the model layer enforces it per session config.
+const checkpointFields = { title: string(), budgetSeconds: Type.Optional(BudgetSchema), dependencies: Type.Optional(Dependencies()), requirements: Type.Optional(Verify) };
 const CheckpointSchema = Type.Object(checkpointFields);
 const PartSchema = Type.Object({ ...checkpointFields, share: Type.Optional(Type.Number({ exclusiveMinimum: 0 })) });
 const ActionSchema = Type.Union([
@@ -369,6 +370,15 @@ export default function taskbus(pi: ExtensionAPI): void {
           callable: ctx.tools.some((item) => item.name === tool.name),
           guidance: tool.exposure === "model-only" ? "model-only tools require a dedicated adapter" : "Call through task_run; direct tools must remain active",
         })));
+      }
+      const budgetsOn = current.state.config.budgetsEnabled !== false;
+      if (budgetsOn && (params.action === "task_create" || params.action === "checkpoint_add" || params.action === "checkpoint_split")) {
+        const specs: { budgetSeconds?: unknown }[] = params.action === "task_create" ? params.checkpoints ?? []
+          : params.action === "checkpoint_add" ? [params]
+          : (params as { parts?: { budgetSeconds?: unknown }[] }).parts ?? [];
+        for (const spec of specs) {
+          if (spec.budgetSeconds === undefined) throw new Error("budgetSeconds is required (a positive integer within the session max) unless the session disables time budgets");
+        }
       }
       let change: Event;
       switch (params.action) {

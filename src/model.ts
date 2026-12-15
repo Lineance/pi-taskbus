@@ -552,6 +552,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       break;
     }
     case "checkpoint_budget_set": {
+      if (state.config.budgetsEnabled === false) throw new Error("Time budgets are disabled for this session");
       const checkpoint = getCheckpoint(state, event.id);
       assertLive(state, checkpoint.id);
       if (checkpoint.budgetSeconds !== undefined) throw new Error(`${checkpoint.id} already has a time budget`);
@@ -559,6 +560,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       break;
     }
     case "checkpoint_budget_extended": {
+      if (state.config.budgetsEnabled === false) throw new Error("Time budgets are disabled for this session");
       if (semantics < 6) throw new Error("Budget extensions require journal semantics 6");
       const checkpoint = getCheckpoint(state, event.id);
       if (checkpoint.status !== "timed_out") throw new Error("Only timed-out checkpoints can request additional budget");
@@ -575,6 +577,7 @@ export function transition(previous: State, event: Event, semantics: JournalSema
       break;
     }
     case "budget_started": {
+      if (state.config.budgetsEnabled === false) throw new Error("Time budgets are disabled for this session");
       const checkpoint = getCheckpoint(state, event.id);
       validateTarget(state, checkpoint.taskId, checkpoint.id, now);
       if (checkpoint.budgetSeconds === undefined || checkpoint.budgetDeadline !== undefined) throw new Error("Checkpoint has no unstarted time budget");
