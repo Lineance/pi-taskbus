@@ -109,19 +109,30 @@ export default function taskbus(pi: ExtensionAPI): void {
     return store;
   }
   /** Keep task_manage and task_run declared exactly when the session has taskbus enabled. */
-  /** Tools this extension removed while disabled; never inject into sessions that exclude taskbus tools. */
-  let releasedTools: string[] | undefined;
-  function syncToolVisibility(): void {
-    const names = ["task_manage", "task_run"];
+  const TASKBUS_TOOLS = ["task_manage", "task_run"];
+  /** Persisted via tools_released so a restored session can re-declare what Taskbus removed. */
+  function syncToolVisibility(ctx: ExtensionContext): void {
+    const active = pi.getActiveTools();
+    const released = store?.state.releasedTools ?? [];
     if (isEnabled()) {
-      if (releasedTools?.length) pi.setActiveTools([...new Set([...pi.getActiveTools(), ...releasedTools])]);
-      releasedTools = undefined;
+      // First declaration after a default-disabled start (enabled explicitly true, nothing yet managed):
+      // declare the taskbus tools. Sessions that are enabled because they never opted out (subagent
+      // allowlists, tool-restricted hosts) are left untouched.
+      const firstDeclaration = store?.state.enabled === true && store?.state.releasedTools === undefined;
+      const toRestore = firstDeclaration
+        ? TASKBUS_TOOLS.filter((name) => !active.includes(name))
+        : released.filter((name) => !active.includes(name));
+      if (toRestore.length) {
+        pi.setActiveTools([...active, ...toRestore]);
+        if (ctx?.mode === "tui") ctx?.ui.notify(`Taskbus re-declared: ${toRestore.join(", ")}`, "info");
+      }
+      if (store && store.state.releasedTools?.length) store.commit({ type: "tools_released", tools: [] });
       return;
     }
-    const active = pi.getActiveTools();
-    if (names.every((name) => !active.includes(name))) return;
-    releasedTools = names.filter((name) => active.includes(name));
-    pi.setActiveTools(active.filter((name) => !names.includes(name)));
+    if (TASKBUS_TOOLS.every((name) => !active.includes(name))) return;
+    const removed = TASKBUS_TOOLS.filter((name) => active.includes(name));
+    pi.setActiveTools(active.filter((name) => !TASKBUS_TOOLS.includes(name)));
+    store?.commit({ type: "tools_released", tools: removed });
   }
   function refresh(ctx: ExtensionContext): void {
     changed?.();
@@ -252,7 +263,7 @@ export default function taskbus(pi: ExtensionAPI): void {
     // A legacy or interrupted session has no idle marker; pause at its last recorded activity.
     updateCountdownClock(ctx, false, Number.isFinite(lastRecordedAt) ? Math.min(lastRecordedAt, Date.now()) : Date.now());
     if (agentRunning) updateCountdownClock(ctx, true);
-    syncToolVisibility();
+    syncToolVisibility(ctx);
     refresh(ctx);
   }
   pi.on("session_start", (_event, ctx) => { agentRunning = false; view = newViewState(); restore(ctx); });
@@ -625,7 +636,7 @@ export default function taskbus(pi: ExtensionAPI): void {
       // Disabling freezes running countdowns; enabling resumes them with the next agent run.
       if (!enabled && store.state.countdownsPausedAt === undefined) store.commit({ type: "countdowns_paused" }, now);
       store.commit({ type: "enabled_changed", enabled }, now);
-      syncToolVisibility();
+      syncToolVisibility(ctx);
       if (enabled && agentRunning) updateCountdownClock(ctx, true);
       schedule(ctx);
       refresh(ctx);
